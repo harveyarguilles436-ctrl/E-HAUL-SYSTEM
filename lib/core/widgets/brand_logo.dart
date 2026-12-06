@@ -8,7 +8,7 @@ import '../theme/brand_colors.dart';
 // ╔══════════════════════════════════════════════════════════════════════════╗
 // ║  LOGO SLOT — the official Express Waste "e" emblem.                      ║
 // ║                                                                          ║
-// ║  Every logo on the landing page (preloader, nav bar, truck branding and  ║
+// ║  Every logo on the landing page (nav bar, truck branding and            ║
 // ║  footer) comes from [kLogoAsset]: the green-leaf + blue-swoosh "e" cut   ║
 // ║  out on a transparent background — logo only, no badge. Replace the PNG ║
 // ║  (or this path) to update the logo everywhere.                           ║
@@ -86,22 +86,15 @@ void paintLogoEmblem(
   }
 
   if (shadow && img != null) {
-    canvas.saveLayer(
-      rect.inflate(rect.width * 0.2),
-      Paint()
-        ..imageFilter = ui.ImageFilter.blur(
-          sigmaX: rect.width * 0.025,
-          sigmaY: rect.width * 0.025,
-        ),
-    );
+    // Hard, faint offset copy: a blurred layer here was re-rendered every
+    // frame on the moving truck.
     draw(
-      rect.shift(Offset(rect.width * 0.03, rect.width * 0.05)),
+      rect.shift(Offset(rect.width * 0.02, rect.width * 0.035)),
       filter: ColorFilter.mode(
-        Colors.black.withValues(alpha: 0.45),
+        Colors.black.withValues(alpha: 0.22),
         BlendMode.srcIn,
       ),
     );
-    canvas.restore();
   }
   draw(rect);
 }

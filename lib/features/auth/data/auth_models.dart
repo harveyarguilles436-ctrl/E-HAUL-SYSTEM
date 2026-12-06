@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart';
 /// "portal" or role — it only renders what the session's policies allow.
 abstract final class SubjectAttr {
   /// `staff`, `driver` or `client`.
-  static const userType = 'userType';
+  static const userType = 'user_type';
 
   /// e.g. `administration`, `operations`, `finance`, `fleet`.
   static const department = 'department';

@@ -14,8 +14,9 @@ import 'demo_accounts.dart';
 abstract class AuthRepository {
   /// The repository the app uses.
   ///
-  /// TODO: replace with the API-backed implementation when the backend
-  /// exists, e.g. `AuthRepository.instance = ApiAuthRepository(baseUrl)`.
+  /// Set at startup by `AuthBootstrap.init()`: `SupabaseAuthRepository`
+  /// when env.json configures Supabase, otherwise the demo repository
+  /// (debug builds only).
   static AuthRepository instance = DemoAuthRepository();
 
   Future<AuthSession> signIn({
@@ -27,6 +28,34 @@ abstract class AuthRepository {
   /// Starts password recovery. Always completes normally for unknown
   /// identifiers so the response does not reveal which accounts exist.
   Future<void> requestPasswordReset({required String identifier});
+
+  /// Ends the session on this device (spec A1 / D1 "Logout").
+  Future<void> signOut();
+}
+
+/// Used in release builds when Supabase isn't configured, so the demo
+/// accounts can never be used in production.
+class UnconfiguredAuthRepository implements AuthRepository {
+  const UnconfiguredAuthRepository();
+
+  static const _error = AuthException(
+    AuthErrorCode.network,
+    'Sign-in is not available right now. Please try again later.',
+  );
+
+  @override
+  Future<AuthSession> signIn({
+    required String identifier,
+    required String password,
+    required bool remember,
+  }) => Future.error(_error);
+
+  @override
+  Future<void> requestPasswordReset({required String identifier}) =>
+      Future.error(_error);
+
+  @override
+  Future<void> signOut() async {}
 }
 
 /// In-memory implementation backed by [kDemoAccounts], with the same
@@ -113,4 +142,7 @@ class DemoAuthRepository implements AuthRepository {
   @override
   Future<void> requestPasswordReset({required String identifier}) =>
       Future<void>.delayed(latency);
+
+  @override
+  Future<void> signOut() async {}
 }

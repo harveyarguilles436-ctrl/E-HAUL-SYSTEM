@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/brand_colors.dart';
 import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/hover_builder.dart';
+import '../workspace/workspace_page.dart';
 import 'data/auth_models.dart';
 import 'widgets/login_form.dart';
 import 'widgets/login_showcase.dart';
@@ -43,17 +44,8 @@ class LoginPage extends StatefulWidget {
   /// modules exist, e.g. `Navigator.pushReplacementNamed(context, '/app')`
   /// and let the ABAC policies decide which tools it shows.
   static void _defaultSignedIn(BuildContext context, AuthSession s) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          width: 440,
-          content: Text(
-            'Signed in as ${s.displayName} · ${s.headline}. '
-            'Your workspace is the next module.',
-          ),
-        ),
-      );
+    Navigator.of(context)
+        .pushAndRemoveUntil(WorkspacePage.route(s), (_) => false);
   }
 
   @override

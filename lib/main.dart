@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 
 import 'core/theme/app_theme.dart';
+import 'features/auth/data/auth_bootstrap.dart';
 import 'features/auth/login_page.dart';
 import 'features/landing/landing_page.dart';
 
-void main() => runApp(const EHaulApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Connects Supabase when env.json provides it (see README → Supabase).
+  await AuthBootstrap.init();
+  runApp(const EHaulApp());
+}
 
 /// E-HAUL-SYSTEM — Express Waste Solutions, Inc. "WE TRANSPORT SOLUTIONS".
 ///

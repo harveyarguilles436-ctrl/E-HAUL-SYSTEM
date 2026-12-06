@@ -1,11 +1,11 @@
 import 'auth_models.dart';
 
 /// ─────────────────────────────────────────────────────────────────────────
-///  DEVELOPMENT SEED ACCOUNTS — used only by `DemoAuthRepository`.
+///  LOCAL ACCOUNTS — used by `DemoAuthRepository` and the login page's
+///  Quick access buttons while the app runs without a backend.
 ///
-///  These exist so the login flow can be tried before the backend is ready.
-///  They are NOT real credentials. Delete this file (and switch
-///  `AuthRepository.instance` to the API implementation) before release.
+///  They are NOT real credentials and anyone with the app can use them.
+///  Replace them with a real backend before handling real company data.
 ///
 ///  Access is attribute-based: each account only carries subject attributes;
 ///  the backend's ABAC policies decide what those attributes permit.
@@ -71,7 +71,7 @@ const List<DemoAccount> kDemoAccounts = [
     subjectId: 'sub-0142',
     identifiers: ['DRV-0142'],
     password: 'EwsDemo#Drv26',
-    displayName: 'Driver 0142',
+    displayName: 'Juan Dela Cruz',
     attributes: {
       SubjectAttr.userType: 'driver',
       SubjectAttr.department: 'fleet',
@@ -86,7 +86,8 @@ const List<DemoAccount> kDemoAccounts = [
     displayName: 'Plant Contact',
     attributes: {
       SubjectAttr.userType: 'client',
-      SubjectAttr.organization: 'Demo Plant Co.',
+      SubjectAttr.organization: 'Sample Plant Co.',
+      SubjectAttr.designation: 'Plant Manager',
       SubjectAttr.status: 'active',
     },
   ),

@@ -27,6 +27,14 @@ class TruckDriveController extends ChangeNotifier {
   double _pitch = 0;
   double _bounce = 0;
 
+  /// Endless mode: the route repeats, so scenery for the next run is drawn
+  /// ahead of the truck and the previous run's stops stay behind it.
+  bool loop = false;
+
+  /// Completed runs in [loop] mode. Wrapping progress from 1 back to 0 and
+  /// bumping this keeps the world continuous (see TruckScenePainter).
+  int lap = 0;
+
   /// Where the scroll position wants the truck (0..1).
   double get target => _target;
   set target(double v) => _target = v.clamp(0.0, 1.0);

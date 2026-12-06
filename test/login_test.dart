@@ -95,6 +95,29 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1200));
     }
 
+    for (final (chip, title) in const [
+      ('Super Admin', 'Overview'),
+      ('Operations', 'Command center'),
+      ('Finance', 'Overview'),
+      ('Driver', 'Trip ticket'),
+      ('Client', 'Overview'),
+    ]) {
+      testWidgets('quick access opens the $chip dashboard', (tester) async {
+        AuthRepository.instance = DemoAuthRepository(latency: Duration.zero);
+        await pumpLogin(tester, const Size(1440, 900));
+        final target = find.text(chip).last;
+        await tester.ensureVisible(target);
+        await tester.pump();
+        await tester.tap(target);
+        for (var i = 0; i < 15; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.text('SAMPLE DATA'), findsOneWidget);
+        expect(find.text(title), findsWidgets);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('shows validation errors on empty submit', (tester) async {
       await pumpLogin(tester, const Size(1440, 900));
       await tester.ensureVisible(find.byKey(LoginForm.submitKey));
@@ -123,14 +146,19 @@ void main() {
       expect(find.textContaining("don't match our records"), findsOneWidget);
 
       await tester.enterText(fields.at(1), a.password);
+      await tester.pump(const Duration(milliseconds: 400)); // banner settles
       await tester.ensureVisible(find.byKey(LoginForm.submitKey));
       await tester.pump();
       await tester.tap(find.byKey(LoginForm.submitKey));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('SIGNED IN'), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(find.textContaining('Super Admin'), findsWidgets);
+      // Signing in opens the ABAC-resolved workspace.
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('SAMPLE DATA'), findsOneWidget);
+      expect(find.text('Overview'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

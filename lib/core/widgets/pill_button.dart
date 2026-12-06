@@ -118,6 +118,9 @@ class PillButton extends StatelessWidget {
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 260),
                     width: hovered ? 14 : 8,
+                    // A child-less container with no height grows to fill
+                    // the parent's height, which made arrow pills too tall.
+                    height: 0,
                   ),
                   Icon(
                     Icons.arrow_forward_rounded,

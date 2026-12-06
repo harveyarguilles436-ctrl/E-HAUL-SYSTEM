@@ -10,11 +10,12 @@ import 'sections/hero_section.dart';
 import 'sections/modules_carousel_section.dart';
 import 'sections/nav_bar.dart';
 import 'sections/operations_track_section.dart';
-import 'sections/preloader.dart';
 import 'sections/services_section.dart';
 import 'sections/spotlight_section.dart';
 
-/// Entry point for the public site: brand preloader → landing page.
+/// Entry point for the public site: a short opening transition, then the
+/// landing page. Two curtains (lime, then ink) wipe upward while the page
+/// eases in underneath; the hero entrance starts as they clear.
 class LandingShell extends StatefulWidget {
   const LandingShell({super.key});
 
@@ -23,44 +24,28 @@ class LandingShell extends StatefulWidget {
 }
 
 class _LandingShellState extends State<LandingShell>
-    with TickerProviderStateMixin {
-  late final AnimationController _loading = AnimationController(
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _open = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2600),
-  );
-  late final AnimationController _reveal = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: const Duration(milliseconds: 1300),
   );
   final ValueNotifier<bool> _introDone = ValueNotifier(false);
-  bool _preloaderGone = false;
+  bool _curtainGone = false;
 
   @override
   void initState() {
     super.initState();
-    _loading.forward().whenComplete(_startReveal);
-    _reveal.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        setState(() => _preloaderGone = true);
-      }
+    _open.addListener(() {
+      if (!_introDone.value && _open.value >= 0.35) _introDone.value = true;
     });
-  }
-
-  void _startReveal() {
-    if (!mounted || _reveal.isAnimating || _reveal.isCompleted) return;
-    _introDone.value = true; // kick off the hero entrance under the reveal
-    _reveal.forward();
-  }
-
-  void _skip() {
-    _loading.stop();
-    _startReveal();
+    _open.forward().whenComplete(() {
+      if (mounted) setState(() => _curtainGone = true);
+    });
   }
 
   @override
   void dispose() {
-    _loading.dispose();
-    _reveal.dispose();
+    _open.dispose();
     _introDone.dispose();
     super.dispose();
   }
@@ -69,19 +54,63 @@ class _LandingShellState extends State<LandingShell>
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        LandingPage(introDone: _introDone),
-        if (!_preloaderGone)
-          AnimatedBuilder(
-            animation: _reveal,
-            builder: (context, child) => ClipPath(
-              clipper: RevealHoleClipper(
-                Curves.easeInOutCubic.transform(_reveal.value),
-              ),
-              child: child,
+        AnimatedBuilder(
+          animation: _open,
+          builder: (context, child) {
+            final t = const Interval(
+              0.2,
+              1,
+              curve: Curves.easeOutCubic,
+            ).transform(_open.value);
+            // Scale only: the curtains already reveal the page, and fading
+            // the whole page (3D truck included) every frame forced a
+            // full-screen offscreen layer right when the site first opens.
+            return Transform.scale(scale: 1.04 - 0.04 * t, child: child);
+          },
+          child: LandingPage(introDone: _introDone),
+        ),
+        if (!_curtainGone)
+          IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _open,
+              builder: (context, _) {
+                double wipe(double begin, double end) => Interval(
+                  begin,
+                  end,
+                  curve: Curves.easeInOutCubic,
+                ).transform(_open.value);
+                return Stack(
+                  children: [
+                    _Curtain(
+                      color: BrandColors.lime,
+                      progress: wipe(0.12, 0.72),
+                    ),
+                    _Curtain(color: BrandColors.ink, progress: wipe(0, 0.6)),
+                  ],
+                );
+              },
             ),
-            child: Preloader(progress: _loading, exit: _reveal, onSkip: _skip),
           ),
       ],
+    );
+  }
+}
+
+/// Full-screen panel that slides up and out as [progress] goes 0 → 1.
+class _Curtain extends StatelessWidget {
+  const _Curtain({required this.color, required this.progress});
+
+  final Color color;
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    if (progress >= 1) return const SizedBox.shrink();
+    return Positioned.fill(
+      child: FractionalTranslation(
+        translation: Offset(0, -progress),
+        child: ColoredBox(color: color),
+      ),
     );
   }
 }
@@ -226,39 +255,53 @@ class _LandingPageState extends State<LandingPage> {
                     children: [
                       KeyedSubtree(
                         key: _keys[LandingSection.home],
-                        child: HeroSection(
-                          scrollController: _scroll,
-                          introDone: widget.introDone,
-                          onAction: _handleAction,
+                        child: RepaintBoundary(
+                          child: HeroSection(
+                            scrollController: _scroll,
+                            introDone: widget.introDone,
+                            onAction: _handleAction,
+                          ),
                         ),
                       ),
                       KeyedSubtree(
                         key: _keys[LandingSection.about],
-                        child: SpotlightSection(
-                          scrollController: _scroll,
-                          onAction: _handleAction,
+                        child: RepaintBoundary(
+                          child: SpotlightSection(
+                            scrollController: _scroll,
+                            onAction: _handleAction,
+                          ),
                         ),
                       ),
                       KeyedSubtree(
                         key: _keys[LandingSection.operations],
-                        child: OperationsTrackSection(
-                          scrollController: _scroll,
+                        child: RepaintBoundary(
+                          child: OperationsTrackSection(
+                            scrollController: _scroll,
+                          ),
                         ),
                       ),
                       KeyedSubtree(
                         key: _keys[LandingSection.modules],
-                        child: ModulesCarouselSection(onAction: _handleAction),
+                        child: RepaintBoundary(
+                          child: ModulesCarouselSection(
+                            onAction: _handleAction,
+                          ),
+                        ),
                       ),
                       KeyedSubtree(
                         key: _keys[LandingSection.services],
-                        child: ServicesSection(onAction: _handleAction),
+                        child: RepaintBoundary(
+                          child: ServicesSection(onAction: _handleAction),
+                        ),
                       ),
-                      FooterSection(
-                        onAction: _handleAction,
-                        onBackToTop: () => _scroll.animateTo(
-                          0,
-                          duration: const Duration(milliseconds: 1400),
-                          curve: Curves.easeInOutCubic,
+                      RepaintBoundary(
+                        child: FooterSection(
+                          onAction: _handleAction,
+                          onBackToTop: () => _scroll.animateTo(
+                            0,
+                            duration: const Duration(milliseconds: 1400),
+                            curve: Curves.easeInOutCubic,
+                          ),
                         ),
                       ),
                     ],

@@ -49,3 +49,6 @@ app.*.map.json
 
 # Local Claude Code settings
 .claude/
+
+# Local build config (copy env.example.json → env.json)
+env.json

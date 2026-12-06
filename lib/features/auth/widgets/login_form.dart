@@ -7,6 +7,7 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/widgets/hover_builder.dart';
 import '../data/auth_models.dart';
 import '../data/auth_repository.dart';
+import '../data/demo_accounts.dart';
 import 'auth_field.dart';
 import 'forgot_password_dialog.dart';
 
@@ -98,6 +99,36 @@ class _LoginFormState extends State<LoginForm> with TickerProviderStateMixin {
       _shakeCtrl.forward(from: 0);
       _password.clear();
       _passwordFocus.requestFocus();
+    }
+  }
+
+  /// Quick access: signs straight in as one of the local accounts.
+  Future<void> _quickSignIn(DemoAccount a) async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _status = _Status.busy;
+      _error = null;
+      _id.text = a.identifiers.first;
+    });
+    try {
+      final session = await AuthRepository.instance.signIn(
+        identifier: a.identifiers.first,
+        password: a.password,
+        remember: false,
+      );
+      if (!mounted) return;
+      setState(() => _status = _Status.success);
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      if (!mounted) return;
+      widget.onSignedIn(session);
+      setState(() => _status = _Status.idle);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _status = _Status.idle;
+        _error = e.message;
+      });
     }
   }
 
@@ -245,6 +276,11 @@ class _LoginFormState extends State<LoginForm> with TickerProviderStateMixin {
                   status: _status,
                   onPressed: _submit,
                 ),
+              ),
+              const SizedBox(height: 26),
+              _stagger(
+                i++,
+                _QuickAccess(enabled: !_busy, onPick: _quickSignIn),
               ),
               const SizedBox(height: 26),
               _stagger(i++, _Footnote(onRequestAccess: widget.onRequestAccess)),
@@ -548,6 +584,122 @@ class _Footnote extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// One-tap entry to every dashboard using the local accounts.
+class _QuickAccess extends StatelessWidget {
+  const _QuickAccess({required this.enabled, required this.onPick});
+
+  final bool enabled;
+  final ValueChanged<DemoAccount> onPick;
+
+  static const _entries = [
+    ('Super Admin', Icons.admin_panel_settings_rounded, 'EWS-0001'),
+    ('Operations', Icons.local_shipping_rounded, 'EWS-0102'),
+    ('Finance', Icons.account_balance_wallet_rounded, 'EWS-0203'),
+    ('Driver', Icons.badge_rounded, 'DRV-0142'),
+    ('Client', Icons.apartment_rounded, 'plant@client-demo.test'),
+  ];
+
+  static const quickKey = ValueKey<String>('quick-access');
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: quickKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Divider(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                'QUICK ACCESS',
+                style: AppText.micro(color: BrandColors.lime, size: 10),
+              ),
+            ),
+            Expanded(
+              child: Divider(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final e in _entries)
+              _QuickChip(
+                label: e.$1,
+                icon: e.$2,
+                onTap: enabled
+                    ? () => onPick(
+                        kDemoAccounts.firstWhere(
+                          (a) => a.identifiers.contains(e.$3),
+                        ),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickChip extends StatelessWidget {
+  const _QuickChip({required this.label, required this.icon, this.onTap});
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: onTap == null ? 0.5 : 1,
+      child: HoverBuilder(
+        onTap: onTap,
+        builder: (context, hovered) => AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: hovered
+                ? BrandColors.lime
+                : Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: hovered
+                  ? BrandColors.lime
+                  : Colors.white.withValues(alpha: 0.14),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: hovered ? BrandColors.ink : BrandColors.lime,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  color: hovered ? BrandColors.ink : Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

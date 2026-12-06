@@ -108,17 +108,24 @@ class _TruckShowcaseState extends State<TruckShowcase> {
         final cam = layout.camera;
         final p = _drive.progress;
         final pinged = _drive.pingAge != null;
-        final arrived = p > 0.985 && !_drive.isMoving;
-        final status = pinged
-            ? 'DISPATCH PING · HORN'
-            : arrived
-            ? 'ARRIVED · DISPOSAL'
-            : _drive.isMoving || p > 0.01
-            ? 'DISPATCH ACTIVE'
-            : 'SCROLL TO DISPATCH';
-        final statusColor = pinged || arrived || _drive.isMoving
-            ? BrandColors.lime
-            : BrandColors.electric;
+        final load = TruckSceneLayout.loading(p);
+        final dump = TruckSceneLayout.dumping(p);
+        final route = TruckSceneLayout.route(p);
+        String pct(double v) => '${(v * 100).round()}%';
+        final (status, active) = pinged
+            ? ('DISPATCH PING · HORN', true)
+            : dump >= 1
+            ? ('DISPOSED · PROCESSED', true)
+            : dump > 0
+            ? ('TIPPING LOAD · ${pct(dump)}', true)
+            : load >= 1 && route < 1
+            ? ('HAULING · TO FACILITY', true)
+            : load > 0
+            ? ('LOADING WASTE · ${pct(load)}', true)
+            : p > 0.01
+            ? ('EN ROUTE · PICKUP', true)
+            : ('SCROLL TO DISPATCH', false);
+        final statusColor = active ? BrandColors.lime : BrandColors.electric;
 
         // Status tag above the cab.
         final anchor = layout.tagAnchor(p, _drive.bounce);
@@ -169,7 +176,7 @@ class _TruckShowcaseState extends State<TruckShowcase> {
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: widget.bottomInset + (compact ? 92 : 76),
+                bottom: widget.bottomInset + 16,
                 child: IgnorePointer(
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 400),
@@ -191,21 +198,6 @@ class _TruckShowcaseState extends State<TruckShowcase> {
                   ),
                 ),
               ),
-
-            // Telemetry cluster.
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: widget.bottomInset,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(640, size.width - 32),
-                  ),
-                  child: _TelemetryCluster(drive: _drive, compact: compact),
-                ),
-              ),
-            ),
           ],
         );
       },
@@ -419,106 +411,6 @@ class _PulseDotState extends State<_PulseDot>
 }
 
 /// Speed / route chips + the 4-stage route stepper in one glass panel.
-class _TelemetryCluster extends StatelessWidget {
-  const _TelemetryCluster({required this.drive, required this.compact});
-
-  final TruckDriveController drive;
-  final bool compact;
-
-  static const _stages = ['DEPOT', 'PICKUP', 'TRANSFER', 'DISPOSAL'];
-
-  @override
-  Widget build(BuildContext context) {
-    final p = drive.progress;
-    final kmh = (drive.velocity.abs() * 95).clamp(0, 88).round();
-    final pulse = (math.sin(drive.time * 6) + 1) / 2;
-    return Container(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, compact ? 12 : 14),
-      decoration: BoxDecoration(
-        color: BrandColors.ink.withValues(alpha: 0.86),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        boxShadow: [
-          BoxShadow(
-            color: BrandColors.ink.withValues(alpha: 0.25),
-            blurRadius: 30,
-            offset: const Offset(0, 14),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              _Dot(color: BrandColors.lime, alpha: 0.5 + 0.5 * pulse),
-              const SizedBox(width: 8),
-              Text(
-                'LIVE ROUTE',
-                style: AppText.micro(color: Colors.white, size: 9.5),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${(p * 100).round().toString().padLeft(3, '0')}%',
-                style: AppText.micro(color: BrandColors.lime, size: 9.5),
-              ),
-              const Spacer(),
-              const _Dot(color: BrandColors.electric),
-              const SizedBox(width: 8),
-              if (!compact) ...[
-                Text(
-                  'E-HAUL FLEET',
-                  style: AppText.micro(color: Colors.white, size: 9.5),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Text(
-                '$kmh KM/H',
-                style: AppText.micro(color: BrandColors.lime, size: 9.5),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              for (var i = 0; i < 4; i++) ...[
-                Expanded(
-                  child: _StageStep(
-                    label: _stages[i],
-                    fill: i == 0 ? 1 : ((p - (i - 1) / 3) * 3).clamp(0.0, 1.0),
-                    compact: compact,
-                  ),
-                ),
-                if (i < 3) SizedBox(width: compact ? 6 : 10),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Dot extends StatelessWidget {
-  const _Dot({required this.color, this.alpha = 1});
-
-  final Color color;
-  final double alpha;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 7,
-    height: 7,
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: alpha),
-      shape: BoxShape.circle,
-      boxShadow: [
-        BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 6),
-      ],
-    ),
-  );
-}
-
 class _StatusTag extends StatelessWidget {
   const _StatusTag({
     required this.text,
@@ -559,65 +451,6 @@ class _StatusTag extends StatelessWidget {
           ),
         ),
         Container(width: 1.4, height: 12, color: color.withValues(alpha: 0.7)),
-      ],
-    );
-  }
-}
-
-class _StageStep extends StatelessWidget {
-  const _StageStep({
-    required this.label,
-    required this.fill,
-    required this.compact,
-  });
-
-  final String label;
-  final double fill;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final done = fill >= 1;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.clip,
-          style: AppText.micro(
-            color: done ? BrandColors.lime : BrandColors.textOnDarkMuted,
-            size: compact ? 7.5 : 9,
-          ),
-        ),
-        const SizedBox(height: 6),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
-          child: SizedBox(
-            height: 3,
-            width: double.infinity,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                ),
-                FractionallySizedBox(
-                  widthFactor: fill,
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [BrandColors.electric, BrandColors.lime],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ],
     );
   }

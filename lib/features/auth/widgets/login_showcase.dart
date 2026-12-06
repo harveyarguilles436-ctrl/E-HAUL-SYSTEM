@@ -13,7 +13,9 @@ import '../../landing/truck3d/truck_drive_controller.dart';
 import '../../landing/truck3d/truck_hero.dart';
 
 /// Light brand panel beside the sign-in form: headline plus the same 3D
-/// truck as the landing page, idling back and forth along its route.
+/// truck as the landing page, running the whole job on a loop: drive to
+/// the pickup, load the waste, haul it, tip it into the disposal pit, then
+/// drive straight on to the next pickup without a cut.
 /// Drag to rotate it, click it to flash the lights.
 class LoginShowcase extends StatefulWidget {
   const LoginShowcase({super.key, this.occluder});
@@ -30,11 +32,21 @@ class _LoginShowcaseState extends State<LoginShowcase>
   final TruckDriveController _drive = TruckDriveController(initial: 0.55);
   late final Ticker _ticker = createTicker(_onTick);
   Duration _last = Duration.zero;
+
+  /// Seconds for one pass over the full route (pickup → load → haul → dump).
+  static const double _driveSecs = 20;
+
+  /// Short rest at the pit with the bed back down before driving on.
+  static const double _holdSecs = 1.2;
+
+  /// Loop clock; starts where the controller starts so there is no lurch.
+  double _clock = 0.55 * _driveSecs;
   ui.Image? _logo = BrandLogoImage.cached;
 
   @override
   void initState() {
     super.initState();
+    _drive.loop = true;
     _ticker.start();
     if (_logo == null) {
       BrandLogoImage.load().then((img) {
@@ -44,12 +56,18 @@ class _LoginShowcaseState extends State<LoginShowcase>
   }
 
   void _onTick(Duration elapsed) {
-    final dt = (elapsed - _last).inMicroseconds / 1e6;
+    // Cap dt so a backgrounded tab doesn't skip the whole job at once.
+    final dt = math.min((elapsed - _last).inMicroseconds / 1e6, 0.1);
     _last = elapsed;
-    final t = elapsed.inMicroseconds / 1e6;
-    // Slow cruise: drifts along the middle of the route so the wheels turn
-    // and the camera breathes, without ever parking.
-    _drive.target = 0.6 + 0.22 * math.sin(t * 0.35);
+    _clock += dt;
+    if (_clock >= _driveSecs + _holdSecs) {
+      // Seamless loop: the pit we just emptied into becomes the start of
+      // the next run, so the truck simply drives on to the next pickup.
+      _clock -= _driveSecs + _holdSecs;
+      _drive.lap++;
+      _drive.jumpTo(0, time: _drive.time);
+    }
+    _drive.target = (_clock / _driveSecs).clamp(0.0, 1.0);
     _drive.tick(dt);
   }
 

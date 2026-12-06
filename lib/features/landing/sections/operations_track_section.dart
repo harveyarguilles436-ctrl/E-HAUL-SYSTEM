@@ -276,12 +276,21 @@ class _PinnedTrack extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 18),
+                  // Icon instead of a "→" glyph: the default web font lacks
+                  // it, which made the browser fetch a symbol font and
+                  // re-lay out the page while it was first animating.
                   Text(
-                    mobile ? 'SWIPE →' : 'SCROLL OR DRAG →',
+                    mobile ? 'SWIPE' : 'SCROLL OR DRAG',
                     style: AppText.micro(
                       color: BrandColors.textOnDarkMuted,
                       size: 10,
                     ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 13,
+                    color: BrandColors.textOnDarkMuted,
                   ),
                 ],
               ),

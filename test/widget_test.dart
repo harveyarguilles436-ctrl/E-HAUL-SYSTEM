@@ -3,20 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('preloader shows brand, then reveals landing page', (
-    tester,
-  ) async {
+  testWidgets('opening transition reveals the landing page', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(const EHaulApp());
-    await tester.pump(const Duration(milliseconds: 1200));
-    expect(find.text('"WE TRANSPORT SOLUTIONS"'), findsWidgets);
-
-    // Finish loading + reveal.
-    await tester.pump(const Duration(milliseconds: 1600));
-    await tester.pump(const Duration(milliseconds: 1200));
+    expect(find.text('"WE TRANSPORT SOLUTIONS"'), findsNothing); // no preloader
+    await tester.pump(const Duration(milliseconds: 1400));
     await tester.pump(const Duration(milliseconds: 1700));
     expect(find.text('WE TRANSPORT'), findsWidgets);
     expect(find.text('BOOK HAUL'), findsWidgets);
