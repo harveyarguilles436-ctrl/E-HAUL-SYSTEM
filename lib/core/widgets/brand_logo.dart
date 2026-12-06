@@ -24,11 +24,55 @@ abstract final class BrandLogoImage {
 
   static ui.Image? get cached => _image;
 
+  /// The emblem's soft drop shadow, blurred once up front (see
+  /// [paintLogoEmblem]). Drawing this bitmap each frame looks identical to
+  /// blurring a layer every frame but costs a single image draw.
+  static ui.Image? _shadow;
+  static ui.Image? _shadowOf;
+
+  /// Shadow bitmap for [img]; covers the logo rect inflated by 20% per side.
+  static ui.Image? shadowFor(ui.Image img) {
+    if (_shadowOf == img) return _shadow;
+    _shadowOf = img;
+    try {
+      const w = 130.0, res = 2.0; // logo rect size on the truck, @2x
+      const inflate = w * 0.2, side = w + 2 * inflate;
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec)..scale(res);
+      c.saveLayer(
+        const Rect.fromLTWH(0, 0, side, side),
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: w * 0.025,
+            sigmaY: w * 0.025,
+          ),
+      );
+      paintImage(
+        canvas: c,
+        rect: const Rect.fromLTWH(inflate + w * 0.03, inflate + w * 0.05, w, w),
+        image: img,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        colorFilter: ColorFilter.mode(
+          Colors.black.withValues(alpha: 0.45),
+          BlendMode.srcIn,
+        ),
+      );
+      c.restore();
+      final px = (side * res).ceil();
+      _shadow = rec.endRecording().toImageSync(px, px);
+    } catch (_) {
+      _shadow = null;
+    }
+    return _shadow;
+  }
+
   static Future<ui.Image?> load() => _loading ??= () async {
     try {
       final data = await rootBundle.load(kLogoAsset);
       final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
       _image = (await codec.getNextFrame()).image;
+      shadowFor(_image!);
     } catch (_) {
       _image = null;
     }
@@ -86,15 +130,23 @@ void paintLogoEmblem(
   }
 
   if (shadow && img != null) {
-    // Hard, faint offset copy: a blurred layer here was re-rendered every
-    // frame on the moving truck.
-    draw(
-      rect.shift(Offset(rect.width * 0.02, rect.width * 0.035)),
-      filter: ColorFilter.mode(
-        Colors.black.withValues(alpha: 0.22),
-        BlendMode.srcIn,
-      ),
-    );
+    final shadowImg = BrandLogoImage.shadowFor(img);
+    if (shadowImg != null) {
+      // Pre-blurred bitmap (built once) — same look as the per-frame
+      // blurred layer, without re-rendering a filter every frame.
+      final area = rect.inflate(rect.width * 0.2);
+      canvas.drawImageRect(
+        shadowImg,
+        Rect.fromLTWH(
+          0,
+          0,
+          shadowImg.width.toDouble(),
+          shadowImg.height.toDouble(),
+        ),
+        area,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+    }
   }
   draw(rect);
 }

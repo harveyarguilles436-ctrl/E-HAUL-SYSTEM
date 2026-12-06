@@ -118,15 +118,26 @@ class _HeroSectionState extends State<HeroSection>
               return Stack(
                 children: [
                   Positioned(
-                    top: pinned,
+                    top: 0,
                     left: 0,
                     right: 0,
                     height: h,
-                    // The truck only flies to the login page while the hero
-                    // is on screen; further down the page it just fades.
-                    child: HeroMode(
-                      enabled: offset < _total - h * 0.4,
-                      child: child!,
+                    // Pinned with a transform (composited) instead of
+                    // changing `top`, so scrolling never re-lays out the
+                    // hero — same position on screen.
+                    child: Transform.translate(
+                      offset: Offset(0, pinned),
+                      // Hint/hotspot pulses pause while the hero is off
+                      // screen; they resume where they were on return.
+                      child: TickerMode(
+                        enabled: offset < _total + 200,
+                        // The truck only flies to the login page while the
+                        // hero is on screen; further down it just fades.
+                        child: HeroMode(
+                          enabled: offset < _total - h * 0.4,
+                          child: child!,
+                        ),
+                      ),
                     ),
                   ),
                 ],

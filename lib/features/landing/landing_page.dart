@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../core/theme/brand_colors.dart';
 import '../../core/widgets/interactive.dart';
@@ -38,10 +39,24 @@ class _LandingShellState extends State<LandingShell>
     _open.addListener(() {
       if (!_introDone.value && _open.value >= 0.35) _introDone.value = true;
     });
-    _open.forward().whenComplete(() {
-      if (mounted) setState(() => _curtainGone = true);
+    // Start the opening once the first (heaviest) frame — building every
+    // section, decoding the logo, compiling shaders — is on screen, so the
+    // curtain's first frames are not eaten by that work. Same timing and
+    // easing from there on.
+    WidgetsBinding.instance.endOfFrame.then((_) {
+      if (!mounted) return;
+      _open.forward().whenComplete(() {
+        if (mounted) setState(() => _curtainGone = true);
+      });
     });
   }
+
+  /// What shows through the page while it fades in: the host page's
+  /// default (white) background behind the Flutter view.
+  static const _pageBackdrop = Color(0xFFFFFFFF);
+
+  double get _fadeIn =>
+      const Interval(0.2, 1, curve: Curves.easeOutCubic).transform(_open.value);
 
   @override
   void dispose() {
@@ -57,18 +72,27 @@ class _LandingShellState extends State<LandingShell>
         AnimatedBuilder(
           animation: _open,
           builder: (context, child) {
-            final t = const Interval(
-              0.2,
-              1,
-              curve: Curves.easeOutCubic,
-            ).transform(_open.value);
-            // Scale only: the curtains already reveal the page, and fading
-            // the whole page (3D truck included) every frame forced a
-            // full-screen offscreen layer right when the site first opens.
+            final t = _fadeIn;
             return Transform.scale(scale: 1.04 - 0.04 * t, child: child);
           },
-          child: LandingPage(introDone: _introDone),
+          child: RepaintBoundary(child: LandingPage(introDone: _introDone)),
         ),
+        // The page fades in from the white page background. Drawing that
+        // as a white veil on top gives exactly the same pixels as
+        // Opacity(t) over white, without rendering the whole page (3D truck
+        // included) into an offscreen layer every frame.
+        if (!_curtainGone)
+          IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _open,
+              builder: (context, _) => _fadeIn >= 1
+                  ? const SizedBox.shrink()
+                  : ColoredBox(
+                      color: _pageBackdrop.withValues(alpha: 1 - _fadeIn),
+                      child: const SizedBox.expand(),
+                    ),
+            ),
+          ),
         if (!_curtainGone)
           IgnorePointer(
             child: AnimatedBuilder(
@@ -157,7 +181,31 @@ class _LandingPageState extends State<LandingPage> {
     if (delta > 6 && offset > 400) hidden = true;
     if (delta < -6 || offset < 400) hidden = false;
     _lastOffset = offset;
+    if (scrolled != _scrolled || hidden != _navHidden) {
+      setState(() {
+        _scrolled = scrolled;
+        _navHidden = hidden;
+      });
+    }
+    // Finding the active section walks five render boxes; wheel and
+    // trackpad can fire several scroll events per frame, so do it once
+    // per frame (immediately during animated scrolls, which update
+    // mid-frame).
+    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle) {
+      _updateActive();
+    } else if (!_activeQueued) {
+      _activeQueued = true;
+      SchedulerBinding.instance.scheduleFrameCallback((_) {
+        _activeQueued = false;
+        _updateActive();
+      });
+    }
+  }
 
+  bool _activeQueued = false;
+
+  void _updateActive() {
+    if (!mounted || !_scroll.hasClients) return;
     // Active section = last section whose top has passed 40% of the viewport.
     final vh = _scroll.position.viewportDimension;
     var active = LandingSection.home;
@@ -167,14 +215,7 @@ class _LandingPageState extends State<LandingPage> {
       final top = box.localToGlobal(Offset.zero).dy;
       if (top <= vh * 0.4) active = s;
     }
-
-    if (scrolled != _scrolled || hidden != _navHidden || active != _active) {
-      setState(() {
-        _scrolled = scrolled;
-        _navHidden = hidden;
-        _active = active;
-      });
-    }
+    if (active != _active) setState(() => _active = active);
   }
 
   void _scrollTo(LandingSection section) {

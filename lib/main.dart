@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 
 import 'core/theme/app_theme.dart';
+import 'core/widgets/brand_logo.dart';
 import 'features/auth/data/auth_bootstrap.dart';
 import 'features/auth/login_page.dart';
 import 'features/landing/landing_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Start decoding the truck's logo (and its pre-blurred shadow) right
+  // away so it is ready before the landing page's first frame.
+  BrandLogoImage.load();
   // Connects Supabase when env.json provides it (see README → Supabase).
   await AuthBootstrap.init();
   runApp(const EHaulApp());

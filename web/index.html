@@ -31,6 +31,15 @@
 
   <title>e_haul_system</title>
   <link rel="manifest" href="manifest.json">
+
+  <!-- First-open speed-ups (no visual change):
+       open the connections to Google's CDN early (Flutter's CanvasKit
+       renderer and the Roboto text font are fetched from there), and start
+       downloading the app code and the logo while the bootstrap loads. -->
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preload" href="main.dart.js" as="script">
+  <link rel="preload" href="assets/assets/images/logo_emblem.png" as="fetch" crossorigin>
 </head>
 <body>
   <!--

@@ -297,30 +297,42 @@ class _CursorGlowState extends State<CursorGlow> {
         onExit: (_) => _pos.value = null,
         child: Stack(
           children: [
-            widget.child,
+            // Own layers: the ring moving never repaints the page under it.
+            RepaintBoundary(child: widget.child),
             ValueListenableBuilder<Offset?>(
               valueListenable: _pos,
               builder: (context, pos, _) {
                 if (pos == null) return const SizedBox.shrink();
                 final d = _down ? 22.0 : 34.0;
-                return AnimatedPositioned(
-                  duration: const Duration(milliseconds: 140),
-                  curve: Curves.easeOut,
-                  left: pos.dx - d / 2,
-                  top: pos.dy - d / 2,
-                  child: IgnorePointer(
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      width: d,
-                      height: d,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: BrandColors.lime.withValues(alpha: 0.85),
-                          width: 1.6,
-                        ),
-                        color: BrandColors.lime.withValues(
-                          alpha: _down ? 0.28 : 0.08,
+                final target = Offset(pos.dx - d / 2, pos.dy - d / 2);
+                // Same 140 ms ease-out follow as before, but applied as a
+                // transform (compositor) instead of re-positioning in
+                // layout on every mouse move.
+                return Positioned(
+                  left: 0,
+                  top: 0,
+                  child: RepaintBoundary(
+                    child: TweenAnimationBuilder<Offset>(
+                      tween: Tween(begin: target, end: target),
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOut,
+                      builder: (context, o, child) =>
+                          Transform.translate(offset: o, child: child),
+                      child: IgnorePointer(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: d,
+                          height: d,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: BrandColors.lime.withValues(alpha: 0.85),
+                              width: 1.6,
+                            ),
+                            color: BrandColors.lime.withValues(
+                              alpha: _down ? 0.28 : 0.08,
+                            ),
+                          ),
                         ),
                       ),
                     ),

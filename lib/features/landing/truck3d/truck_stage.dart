@@ -142,16 +142,21 @@ class _TruckShowcaseState extends State<TruckShowcase> {
         return Stack(
           clipBehavior: Clip.none,
           children: [
+            // Follows the cab with a transform so the tag never re-lays
+            // out just because it moved.
             Positioned(
-              left: tagLeft,
-              top: tagTop,
+              left: 0,
+              top: 0,
               width: tagW,
-              child: IgnorePointer(
-                child: Center(
-                  child: _StatusTag(
-                    text: status,
-                    color: statusColor,
-                    glow: math.max(_drive.speed, _drive.pingFlash),
+              child: Transform.translate(
+                offset: Offset(tagLeft, tagTop),
+                child: IgnorePointer(
+                  child: Center(
+                    child: _StatusTag(
+                      text: status,
+                      color: statusColor,
+                      glow: math.max(_drive.speed, _drive.pingFlash),
+                    ),
                   ),
                 ),
               ),
@@ -214,23 +219,28 @@ class _TruckShowcaseState extends State<TruckShowcase> {
     final open = _openHotspot == i;
     final flipLeft = at.dx > size.width * 0.62;
     const cardW = 210.0;
+    // Positioned at the origin and moved with a transform each frame, so
+    // tracking the truck is a compositing change, not a relayout.
     return Positioned(
-      left: flipLeft ? at.dx - cardW + 11 : at.dx - 11,
-      top: at.dy - 11,
+      left: 0,
+      top: 0,
       width: cardW,
-      child: Opacity(
-        opacity: alpha,
-        child: Align(
-          alignment: flipLeft ? Alignment.topRight : Alignment.topLeft,
-          child: _Hotspot(
-            data: h,
-            open: open,
-            flipLeft: flipLeft,
-            onToggle: () {
-              _markInteracted();
-              setState(() => _openHotspot = open ? null : i);
-            },
-            onHover: (v) => setState(() => _openHotspot = v ? i : null),
+      child: Transform.translate(
+        offset: Offset(flipLeft ? at.dx - cardW + 11 : at.dx - 11, at.dy - 11),
+        child: Opacity(
+          opacity: alpha,
+          child: Align(
+            alignment: flipLeft ? Alignment.topRight : Alignment.topLeft,
+            child: _Hotspot(
+              data: h,
+              open: open,
+              flipLeft: flipLeft,
+              onToggle: () {
+                _markInteracted();
+                setState(() => _openHotspot = open ? null : i);
+              },
+              onHover: (v) => setState(() => _openHotspot = v ? i : null),
+            ),
           ),
         ),
       ),
@@ -376,23 +386,17 @@ class _PulseDotState extends State<_PulseDot>
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox.square(
-      dimension: 22,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (context, _) => Stack(
+    // The expanding ring is painted straight from the controller
+    // (repaint only — no rebuild or relayout per frame); same geometry as
+    // a circle Container with a 2px inside border.
+    return RepaintBoundary(
+      child: SizedBox.square(
+        dimension: 22,
+        child: Stack(
           alignment: Alignment.center,
           children: [
-            Container(
-              width: 10 + 14 * _c.value,
-              height: 10 + 14 * _c.value,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: widget.color.withValues(alpha: 1 - _c.value),
-                  width: 2,
-                ),
-              ),
+            Positioned.fill(
+              child: CustomPaint(painter: _PulseRingPainter(_c, widget.color)),
             ),
             Container(
               width: 12,
@@ -408,6 +412,32 @@ class _PulseDotState extends State<_PulseDot>
       ),
     );
   }
+}
+
+class _PulseRingPainter extends CustomPainter {
+  _PulseRingPainter(this.t, this.color) : super(repaint: t);
+
+  final Animation<double> t;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = t.value;
+    // The old Container was capped by the 22px box it sat in.
+    final d = math.min(10 + 14 * v, size.shortestSide);
+    canvas.drawCircle(
+      size.center(Offset.zero),
+      d / 2 - 1,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = color.withValues(alpha: 1 - v),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PulseRingPainter old) =>
+      old.color != color || old.t != t;
 }
 
 /// Speed / route chips + the 4-stage route stepper in one glass panel.

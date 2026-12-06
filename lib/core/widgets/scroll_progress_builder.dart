@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 /// Where a section sits relative to the scroll viewport.
 @immutable
@@ -26,6 +27,13 @@ class SectionScroll {
   double enter([double distance = 0.7]) =>
       ((viewport - top) / (viewport * distance)).clamp(0.0, 1.0).toDouble();
 
+  /// -1 = entirely above the viewport, 1 = entirely below, 0 = visible.
+  int get side => top + height <= 0
+      ? -1
+      : top >= viewport
+      ? 1
+      : 0;
+
   bool sameAs(SectionScroll o) =>
       (top - o.top).abs() < 0.5 &&
       (height - o.height).abs() < 0.5 &&
@@ -52,25 +60,46 @@ class ScrollProgressBuilder extends StatefulWidget {
 
 class _ScrollProgressBuilderState extends State<ScrollProgressBuilder> {
   SectionScroll _scroll = SectionScroll.zero;
+  bool _built = false;
+  bool _frameQueued = false;
+  bool _postFrameQueued = false;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_measure);
+    widget.controller.addListener(_onScroll);
+  }
+
+  /// Scroll events can arrive several times per frame (wheel, trackpad);
+  /// measure once per frame, right before it is built — the same frame the
+  /// new offset is painted in.
+  void _onScroll() {
+    // Animated scrolls (flings, ensureVisible) move the offset inside the
+    // frame itself: measure right away so pinned content never lags.
+    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle) {
+      _measure();
+      return;
+    }
+    if (_frameQueued) return;
+    _frameQueued = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _frameQueued = false;
+      _measure();
+    });
   }
 
   @override
   void didUpdateWidget(covariant ScrollProgressBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_measure);
-      widget.controller.addListener(_measure);
+      oldWidget.controller.removeListener(_onScroll);
+      widget.controller.addListener(_onScroll);
     }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_measure);
+    widget.controller.removeListener(_onScroll);
     super.dispose();
   }
 
@@ -88,13 +117,36 @@ class _ScrollProgressBuilderState extends State<ScrollProgressBuilder> {
       height: box.size.height,
       viewport: viewport,
     );
-    if (!next.sameAs(_scroll)) setState(() => _scroll = next);
+    if (next.sameAs(_scroll)) return;
+    // Off-screen containment: while the section stays entirely above or
+    // below the viewport every scroll-driven value is clamped to the same
+    // end state, so rebuilding it would draw identical pixels. Track the
+    // position silently and rebuild again once it nears the viewport.
+    final hidden =
+        _built &&
+        next.side != 0 &&
+        next.side == _scroll.side &&
+        (next.viewport - _scroll.viewport).abs() < 0.5 &&
+        (next.height - _scroll.height).abs() < 0.5;
+    if (hidden) {
+      _scroll = next;
+      return;
+    }
+    setState(() => _scroll = next);
   }
 
   @override
   Widget build(BuildContext context) {
-    // Re-measure after layout (first frame, window resizes, content changes).
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    _built = true;
+    // Re-measure after layout (first frame, window resizes, content
+    // changes) — at most once per frame.
+    if (!_postFrameQueued) {
+      _postFrameQueued = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _postFrameQueued = false;
+        _measure();
+      });
+    }
     return widget.builder(context, _scroll);
   }
 }

@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -474,52 +473,28 @@ class TruckScenePainter extends CustomPainter {
   }
 
   void _shadow(Canvas canvas, Camera3D cam) {
-    // Soft ground shadow and lime under-glow as feathered ovals laid on the
-    // ground plane (cheap gradients instead of large per-frame blurs).
-    void groundOval(
-      double x0,
-      double x1,
-      double z0,
-      double z1,
-      Color c,
-      double solid,
-    ) {
-      final cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-      final rx = (x1 - x0) / 2, rz = (z1 - z0) / 2;
-      final o = cam.project(V3(cx, 0, cz));
-      final ax = cam.project(V3(cx + rx, 0, cz)) - o;
-      final az = cam.project(V3(cx, 0, cz + rz)) - o;
-      canvas.save();
-      canvas.transform(
-        Float64List.fromList([
-          ax.dx, ax.dy, 0, 0, //
-          az.dx, az.dy, 0, 0,
-          0, 0, 1, 0,
-          o.dx, o.dy, 0, 1,
-        ]),
-      );
-      canvas.drawCircle(
-        Offset.zero,
-        1,
-        Paint()
-          ..shader = ui.Gradient.radial(
-            Offset.zero,
-            1,
-            [c, c, c.withValues(alpha: c.a * 0.35), c.withValues(alpha: 0)],
-            [0, solid, 0.78, 1],
-          ),
-      );
-      canvas.restore();
-    }
-
-    groundOval(-5.6, 5.4, -1.9, 2.3, Colors.black.withValues(alpha: 0.5), 0.45);
-    groundOval(
-      -4.8,
-      5.0,
-      -1.6,
-      1.8,
-      BrandColors.lime.withValues(alpha: 0.12 + 0.12 * drive.speed),
-      0.2,
+    final blur = 0.28 * cam.scale;
+    canvas.drawPath(
+      cam.polygon(const [
+        V3(-4.9, 0, -1.5),
+        V3(4.9, 0, -1.5),
+        V3(4.7, 0, 1.9),
+        V3(-5.3, 0, 1.9),
+      ]),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.6)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur),
+    );
+    canvas.drawPath(
+      cam.polygon(const [
+        V3(-4.0, 0.01, -1.0),
+        V3(4.2, 0.01, -1.0),
+        V3(4.2, 0.01, 1.2),
+        V3(-4.0, 0.01, 1.2),
+      ]),
+      Paint()
+        ..color = BrandColors.lime.withValues(alpha: 0.12 + 0.12 * drive.speed)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur * 2),
     );
   }
 
@@ -594,6 +569,7 @@ class TruckScenePainter extends CustomPainter {
       ]),
       Paint()
         ..blendMode = BlendMode.plus
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.3 * cam.scale)
         ..shader = ui.Gradient.linear(start, end, [
           warm.withValues(alpha: (0.5 * glow).clamp(0.0, 1.0)),
           warm.withValues(alpha: 0),
@@ -610,6 +586,7 @@ class TruckScenePainter extends CustomPainter {
         ..close(),
       Paint()
         ..blendMode = BlendMode.plus
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.25 * cam.scale)
         ..shader = ui.Gradient.linear(lamp, end, [
           warm.withValues(alpha: (0.26 * glow).clamp(0.0, 1.0)),
           warm.withValues(alpha: 0),
@@ -619,68 +596,113 @@ class TruckScenePainter extends CustomPainter {
 
   // ── Shading helpers ───────────────────────────────────────────────────────
 
-  /// Soft round glow: a disc of radius [core] feathered by about [feather],
-  /// drawn with a radial gradient. Looks like a blurred circle but costs a
-  /// plain fill (mask blurs every frame were the main paint cost).
+  /// A filled circle of radius [core] with `MaskFilter.blur(normal,
+  /// [sigma])`, drawn as a radial gradient whose stops follow the exact
+  /// Gaussian-blurred-disc profile. Same pixels as the blur, but a plain
+  /// fill for the GPU instead of an offscreen blur pass every frame.
   static void glow(
     Canvas canvas,
     Offset center,
     double core,
-    double feather,
+    double sigma,
     Color color, {
     BlendMode blendMode = BlendMode.srcOver,
   }) {
-    final r = core + 2 * feather;
-    if (r <= 0) return;
-    final inner = ((core - feather) / r).clamp(0.0, 0.98);
-    final mid = (core / r).clamp(inner + 0.001, 0.99);
+    if (core <= 0) return;
+    if (sigma <= 0.01) {
+      canvas.drawCircle(
+        center,
+        core,
+        Paint()
+          ..color = color
+          ..blendMode = blendMode,
+      );
+      return;
+    }
+    final r = core + 3 * sigma;
+    final profile = _blurProfile(core / sigma);
     canvas.drawCircle(
       center,
       r,
       Paint()
         ..blendMode = blendMode
-        ..shader = ui.Gradient.radial(
-          center,
-          r,
-          [
-            color,
-            color,
-            color.withValues(alpha: color.a * 0.45),
-            color.withValues(alpha: 0),
-          ],
-          [0, inner, mid, 1],
-        ),
+        ..shader = ui.Gradient.radial(center, r, [
+          for (final v in profile.$2) color.withValues(alpha: color.a * v),
+        ], profile.$1),
     );
   }
 
-  /// Soft oval shadow filling [rect] (feathered towards its edge).
-  static void softOval(
-    Canvas canvas,
-    Rect rect,
-    Color color, {
-    double solid = 0.35,
-  }) {
-    if (rect.width <= 0 || rect.height <= 0) return;
-    canvas.save();
-    canvas.translate(rect.center.dx, rect.center.dy);
-    canvas.scale(rect.width / 2, rect.height / 2);
-    canvas.drawCircle(
-      Offset.zero,
-      1,
-      Paint()
-        ..shader = ui.Gradient.radial(
-          Offset.zero,
-          1,
-          [
-            color,
-            color,
-            color.withValues(alpha: color.a * 0.4),
-            color.withValues(alpha: 0),
-          ],
-          [0, solid, 0.7, 1],
-        ),
-    );
-    canvas.restore();
+  static final Map<int, (List<double>, List<double>)> _profiles = {};
+
+  /// Radial intensity of a disc of radius k·σ blurred by a Gaussian σ,
+  /// sampled out to k·σ + 3σ. Cached per k (quantised to 0.05).
+  static (List<double>, List<double>) _blurProfile(double k) {
+    final key = (k * 20).round().clamp(1, 4000);
+    return _profiles.putIfAbsent(key, () {
+      final a = key / 20; // disc radius in units of sigma
+      final rMax = a + 3;
+      const n = 20;
+      final stops = <double>[];
+      final values = <double>[];
+      for (var i = 0; i <= n; i++) {
+        stops.add(i / n);
+        values.add(_discBlur(i / n * rMax, a).clamp(0.0, 1.0));
+      }
+      values[n] = 0;
+      return (stops, values);
+    });
+  }
+
+  /// Share of a unit Gaussian centred at distance r that falls inside a
+  /// disc of radius a: ∫₀ᵃ ρ·exp(-(r-ρ)²/2)·I₀(rρ)e^(-rρ) dρ (Simpson).
+  static double _discBlur(double r, double a) {
+    const m = 64;
+    final h = a / m;
+    var sum = 0.0;
+    for (var j = 0; j <= m; j++) {
+      final rho = j * h;
+      final f = rho * math.exp(-(r - rho) * (r - rho) / 2) * _i0e(r * rho);
+      sum += f * (j == 0 || j == m ? 1 : (j.isOdd ? 4 : 2));
+    }
+    return sum * h / 3;
+  }
+
+  /// I₀(x)·e^(-x) for x ≥ 0 (Abramowitz & Stegun 9.8.1 / 9.8.2).
+  static double _i0e(double x) {
+    if (x < 3.75) {
+      final t = (x / 3.75) * (x / 3.75);
+      final i0 =
+          1 +
+          t *
+              (3.5156229 +
+                  t *
+                      (3.0899424 +
+                          t *
+                              (1.2067492 +
+                                  t *
+                                      (0.2659732 +
+                                          t * (0.0360768 + t * 0.0045813)))));
+      return i0 * math.exp(-x);
+    }
+    final t = 3.75 / x;
+    final p =
+        0.39894228 +
+        t *
+            (0.01328592 +
+                t *
+                    (0.00225319 +
+                        t *
+                            (-0.00157565 +
+                                t *
+                                    (0.00916281 +
+                                        t *
+                                            (-0.02057706 +
+                                                t *
+                                                    (0.02635537 +
+                                                        t *
+                                                            (-0.01647633 +
+                                                                t * 0.00392377)))))));
+    return p / math.sqrt(x);
   }
 
   static Color shade(Color c, double f) => f >= 1
@@ -1106,7 +1128,9 @@ class _Truck {
         _bed(-2.0, fl, hz + 0.003),
         _bed(-2.8, fl, hz + 0.003),
       ]),
-      Paint()..color = Colors.white.withValues(alpha: 0.07),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.1)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.2 * cam.scale),
     );
     // Decals: emblem + lettering on the side plane.
     _withPlane(_bed, -4.05, tp - 0.1, hz + 0.004, () {
@@ -2069,8 +2093,8 @@ class _Truck {
       TruckScenePainter.glow(
         canvas,
         cam.project(pos),
-        rad * 0.8,
-        rad * 0.45,
+        rad,
+        rad * 0.5,
         const Color(0xFFB9AC8E).withValues(alpha: 0.22 * (1 - ph) * flow),
       );
     }
@@ -2349,14 +2373,15 @@ class _Truck {
     const zIn = 0.92, zOut = 1.34;
 
     // Contact shadow.
-    TruckScenePainter.softOval(
-      canvas,
+    canvas.drawOval(
       Rect.fromCenter(
         center: cam.project(V3(tx + x, 0, (zIn + zOut) / 2)),
-        width: _r * 2.8 * cam.scale,
-        height: _r * 0.8 * cam.scale,
+        width: _r * 2.4 * cam.scale,
+        height: _r * 0.5 * cam.scale,
       ),
-      Colors.black.withValues(alpha: 0.6),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.6)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.1 * cam.scale),
     );
 
     // Tyre body: stacked rings fake the cylinder.

@@ -59,18 +59,22 @@ class OperationsTrackSection extends StatelessWidget {
                 clipBehavior: Clip.hardEdge,
                 children: [
                   Positioned(
-                    top: pinned,
+                    top: 0,
                     left: 0,
                     right: 0,
                     height: pinnedH,
-                    child: _PinnedTrack(
-                      progress: p,
-                      overflow: overflow,
-                      trackW: trackW,
-                      cardW: cardW,
-                      introW: introW,
-                      gutter: g,
-                      mobile: mobile,
+                    // Pinned via transform: no relayout while scrolling.
+                    child: Transform.translate(
+                      offset: Offset(0, pinned),
+                      child: _PinnedTrack(
+                        progress: p,
+                        overflow: overflow,
+                        trackW: trackW,
+                        cardW: cardW,
+                        introW: introW,
+                        gutter: g,
+                        mobile: mobile,
+                      ),
                     ),
                   ),
                 ],
