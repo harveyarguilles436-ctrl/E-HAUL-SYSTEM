@@ -16,7 +16,16 @@ import 'truck_drive_controller.dart';
 /// side view and lowers its angle. Drag / hover offsets from the
 /// [TruckDriveController] are added on top.
 class TruckSceneLayout {
-  TruckSceneLayout._(this.size, this.camera, this.zoom);
+  TruckSceneLayout._(
+    this.size,
+    this.camera,
+    this.zoom, {
+    this.turn = 0,
+    this.site = 0,
+    Camera3D? roadCamera,
+    Camera3D? siteCamera,
+  }) : roadCamera = roadCamera ?? camera,
+       siteCamera = siteCamera ?? camera;
 
   static const double rearX = -4.35;
   static const double frontX = 4.5;
@@ -29,20 +38,65 @@ class TruckSceneLayout {
   static const double roadHalf = 24;
 
   final Size size;
+
+  /// Camera for the truck (and everything attached to it). While the truck
+  /// turns, it alone swings round; the surroundings keep their own view.
   final Camera3D camera;
+
+  /// Fixed view of the road world.
+  final Camera3D roadCamera;
+
+  /// Fixed view of the disposal site, laid out for the turned-round truck.
+  final Camera3D siteCamera;
 
   /// 0 = small/far, 1 = full-size (fitted to the screen).
   final double zoom;
+
+  /// 0 = on the road, 1 = turned round to face the other way at the
+  /// disposal site.
+  final double turn;
+
+  /// 0 = road surroundings, 1 = disposal-site surroundings.
+  final double site;
 
   // ── Route choreography ────────────────────────────────────────────────────
   //
   // Scroll progress p (0 → 1) is split into four acts:
   //   0.00–0.24  drive from the depot to the pickup point
   //   0.24–0.46  parked: waste is loaded into the dump bed
-  //   0.46–0.76  haul to the disposal facility
-  //   0.76–1.00  parked: the bed tips and the load slides into the pit
+  //   0.46–0.65  haul along the road, braking into the turn
+  //   0.53–0.77  turn off the road: the camera swings round to the truck's
+  //              other side while the road gives way to the disposal site
+  //   0.65–0.76  reverse up to the tipping bunker
+  //   0.81–1.00  parked: the bed tips and the load slides into the pit
+  // The haul brakes straight into the reverse at the middle of the turn
+  // (speed passes through zero without a pause), so the ground keeps
+  // flowing the same way on screen and the move never stalls.
+  // In loop mode the next run starts by turning back out onto the road.
 
-  static const double _driveA = 0.24, _loadEnd = 0.46, _driveC = 0.76;
+  static const double _driveA = 0.24, _loadEnd = 0.46, _driveC = 0.65;
+  static const double _turnA = 0.53, _turnB = 0.77;
+  static const double _revA = _driveC, _revB = 0.76, _dumpA = 0.81;
+
+  /// How far the truck reverses into the bunker.
+  static const double reverseDist = 2.8;
+
+  /// 0..1 progress of reversing into the bunker.
+  static double reversing(double p) => smooth((p - _revA) / (_revB - _revA));
+
+  /// 0..1 progress of the turn off the road (and, at the start of a looped
+  /// run, back onto it).
+  static double turnOf(double p, int lap) {
+    // A long, evenly paced swing (smoothstep peaks at only 1.5x the
+    // average rate) so no single scroll tick spins the truck far.
+    final arrive = (p - _turnA) / (_turnB - _turnA);
+    final leave = lap > 0 ? 1 - p / 0.16 : 0.0;
+    return smooth(math.max(arrive, leave));
+  }
+
+  /// Road → disposal-site crossfade, centred on the middle of the turn
+  /// (where the truck faces the camera head-on).
+  static double siteOf(double turn) => smooth((turn - 0.2) / 0.6);
 
   /// Largest bed angle while tipping (radians, ~41°).
   static const double maxTilt = 0.72;
@@ -74,6 +128,12 @@ class TruckSceneLayout {
           2 /
           3 /
           (_driveC - _loadEnd);
+    } else if (p >= _revA && p < _revB) {
+      r =
+          d((p - _revA) / (_revB - _revA)) *
+          reverseDist /
+          sceneryTravel /
+          (_revB - _revA);
     } else {
       r = 0;
     }
@@ -86,7 +146,7 @@ class TruckSceneLayout {
 
   /// 0..1 progress of the dump at the disposal facility.
   static double dumping(double p) =>
-      ((p - _driveC - 0.01) / (1 - _driveC - 0.03)).clamp(0.0, 1.0);
+      ((p - _dumpA) / (1 - _dumpA - 0.02)).clamp(0.0, 1.0);
 
   /// Bed tilt, tailgate swing and share of the load already dumped for a
   /// dump progress [d]: the bed rises, the gate swings open, the load
@@ -107,55 +167,88 @@ class TruckSceneLayout {
     var e = Curves.easeInOutCubic.transform(d.progress);
     // Frame the raised bed and the disposal pit behind the truck too.
     final lift = dumpState(dumping(d.progress)).tilt / maxTilt;
-    var bay = smooth((d.progress - 0.66) / 0.12);
+    var bay = smooth((d.progress - _revA) / 0.12);
     if (d.lap > 0) {
       // A new run starts from the last pit, still zoomed in: ease the
       // camera back out over the first leg instead of cutting.
       e = _lerp(1, e, smooth(d.progress / _driveA));
       bay = math.max(bay, 1 - smooth(d.progress / 0.12));
     }
-    final yaw = (_lerp(0.66, 0.34, e) + d.yawOffset).clamp(0.06, 1.15);
-    final pitch = (_lerp(0.28, 0.14, e) + d.pitchOffset).clamp(0.05, 0.5);
-
-    final probe = Camera3D(
-      scale: 1,
-      origin: Offset.zero,
-      yaw: yaw.toDouble(),
-      pitch: pitch.toDouble(),
+    final turn = turnOf(d.progress, d.lap);
+    final site = siteOf(turn);
+    final base = (_lerp(0.66, 0.34, e) + d.yawOffset).clamp(0.06, 1.15);
+    // Swing from the near side, past the front, round to the far side.
+    // Past the front the far side is drawn as the mirror of the near side.
+    final swung = base + (math.pi - 2 * base) * turn;
+    final mirror = swung > math.pi / 2;
+    final yaw = mirror ? math.pi - swung : swung;
+    final pitch = (_lerp(0.28, 0.14, e) + 0.05 * site + d.pitchOffset).clamp(
+      0.05,
+      0.5,
     );
-    var minX = double.infinity, maxX = -double.infinity;
-    var minY = double.infinity, maxY = -double.infinity;
-    for (final x in [rearX - 0.2 - 4.2 * bay, frontX + 0.1]) {
-      for (final y in [0.0, 3.8 + 2.2 * lift]) {
-        for (final z in [-1.4, 1.5]) {
-          final o = probe.project(V3(x, y, z));
-          minX = math.min(minX, o.dx);
-          maxX = math.max(maxX, o.dx);
-          minY = math.min(minY, o.dy);
-          maxY = math.max(maxY, o.dy);
+
+    Rect bounds(double yaw, bool mirror) {
+      final probe = Camera3D(
+        scale: 1,
+        origin: Offset.zero,
+        yaw: yaw,
+        pitch: pitch.toDouble(),
+        mirror: mirror,
+      );
+      var minX = double.infinity, maxX = -double.infinity;
+      var minY = double.infinity, maxY = -double.infinity;
+      for (final x in [rearX - 0.2 - 4.2 * bay, frontX + 0.1]) {
+        for (final y in [0.0, 3.8 + 2.2 * lift]) {
+          for (final z in [-1.4, 1.5]) {
+            final o = probe.project(V3(x, y, z));
+            minX = math.min(minX, o.dx);
+            maxX = math.max(maxX, o.dx);
+            minY = math.min(minY, o.dy);
+            maxY = math.max(maxY, o.dy);
+          }
         }
       }
+      return Rect.fromLTRB(minX, minY, maxX, maxY);
     }
+
+    // The truck turns in place; the view itself never swings, so the road
+    // and the site stay put around it. Sized from the un-turned view so the
+    // truck keeps its size, and centred between the road framing and the
+    // (mirrored) site framing.
+    final sized = bounds(base.toDouble(), false);
     final portrait = size.height > size.width * 1.2;
     final fit = math.min(
-      size.width * (portrait ? 0.94 : 0.88) / (maxX - minX),
-      size.height * (portrait ? 0.42 : 0.6) / (maxY - minY),
+      size.width * (portrait ? 0.94 : 0.88) / sized.width,
+      size.height * (portrait ? 0.42 : 0.6) / sized.height,
     );
     final scale = fit * _lerp(portrait ? 0.62 : 0.42, 1.0, e);
     final ground = _lerp(portrait ? 0.66 : 0.7, portrait ? 0.74 : 0.86, e);
-    final origin = Offset(
-      size.width / 2 - (minX + maxX) / 2 * scale,
-      size.height * ground - maxY * scale,
+    Offset originFor(Rect b) => Offset(
+      size.width / 2 - b.center.dx * scale,
+      size.height * ground - b.bottom * scale,
+    );
+    final origin = turn == 0
+        ? originFor(sized)
+        : Offset.lerp(
+            originFor(sized),
+            originFor(bounds(base.toDouble(), true)),
+            turn,
+          )!;
+    Camera3D view(double yaw, bool mirror) => Camera3D(
+      scale: scale,
+      origin: origin,
+      yaw: yaw,
+      pitch: pitch.toDouble(),
+      mirror: mirror,
     );
     return TruckSceneLayout._(
       size,
-      Camera3D(
-        scale: scale,
-        origin: origin,
-        yaw: yaw.toDouble(),
-        pitch: pitch.toDouble(),
-      ),
+      view(yaw.toDouble(), mirror),
       e,
+      turn: turn,
+      site: site,
+      roadCamera: view(base.toDouble(), false),
+      siteCamera: view(base.toDouble(), true),
     );
   }
 
@@ -164,11 +257,22 @@ class TruckSceneLayout {
   /// Truck x in world space (the truck stays put; the world moves).
   double truckX(double p) => 0;
 
-  /// Scenery offset at [p] (road marks and beacons slide past).
-  double shift(double p) => -sceneryTravel * route(p);
+  /// Scenery offset at [p] (road marks and beacons slide past; they keep
+  /// sliding with the reverse while the road fades out).
+  double shift(double p) => -distance(p);
 
-  /// Ground distance covered at [p] — drives wheel rotation.
-  double distance(double p) => sceneryTravel * route(p);
+  /// Ground distance covered at [p] — drives wheel rotation (backwards
+  /// while reversing into the bunker).
+  double distance(double p) =>
+      sceneryTravel * route(p) - reverseDist * reversing(p);
+
+  /// Distance covered by one full run, for wheel rotation across laps.
+  static const double lapDistance = sceneryTravel - reverseDist;
+
+  /// X offset of the disposal site relative to its final parked position:
+  /// it slides in as the truck reverses, and away as a looped run drives off.
+  double siteOffset(double p) =>
+      p > 0.5 ? -reverseDist * (1 - reversing(p)) : shift(p);
 
   /// Scenery x of route stage [i] (0..3): the nose reaches it at p = i/3.
   double stageX(int i) => frontX + sceneryTravel * i / 3;
@@ -229,46 +333,83 @@ class TruckScenePainter extends CustomPainter {
     // Road marks follow the total distance so they never jump on a wrap.
     final ground = shift - travel * lap;
 
-    _ground(canvas, size, cam, ground);
-    _road(canvas, size, cam, ground);
-    _routeTrail(canvas, size, cam, layout, p, shift);
+    final site = layout.site;
+    final full = Offset.zero & size;
 
-    // Runs whose stops can be on screen: the previous one (its pit is
-    // where this run starts), this one, and the next one in loop mode.
+    // Fades a group of scenery in or out as one layer (only mid-crossfade).
+    void faded(double alpha, void Function() draw) {
+      if (alpha <= 0.001) return;
+      if (alpha >= 0.999) return draw();
+      canvas.saveLayer(
+        full,
+        Paint()..color = Colors.white.withValues(alpha: alpha),
+      );
+      draw();
+      canvas.restore();
+    }
+
+    // Runs whose stops can be on screen: the previous one, this one, and
+    // the next one in loop mode.
     final runs = [
       for (var l = math.max(0, lap - 2); l <= lap + (drive.loop ? 1 : 0); l++)
         l,
     ];
     final route = TruckSceneLayout.route(p);
-    for (final l in runs) {
-      _beacons(
-        canvas,
-        cam,
-        layout,
-        route - (l - lap),
-        shift + travel * (l - lap),
-        first: l == 0,
-      );
-    }
     final truck = _Truck(this, canvas, cam, layout, 0, p);
     // Stops of other runs: finished (p = 1) behind, untouched (p = 0) ahead.
-    _Truck stopsOf(int l) => l == lap
-        ? truck
-        : _Truck(this, canvas, cam, layout, 0, l < lap ? 1.0 : 0.0);
-    for (final l in runs) {
-      final t = stopsOf(l);
-      final sh = shift + travel * (l - lap);
-      t.disposalBay(sh);
-      t.pickupPad(sh);
-    }
+    final road = layout.roadCamera;
+    _Truck stopsOf(int l) => _Truck(
+      this,
+      canvas,
+      road,
+      layout,
+      0,
+      l == lap ? p : (l < lap ? 1.0 : 0.0),
+    );
+
+    // The road world…
+    faded(1 - site, () {
+      _ground(canvas, size, road, ground);
+      _road(canvas, size, road, ground);
+      _routeTrail(canvas, size, road, layout, p, shift);
+      for (final l in runs) {
+        _beacons(
+          canvas,
+          road,
+          layout,
+          route - (l - lap),
+          shift + travel * (l - lap),
+          first: l == 0,
+        );
+      }
+      for (final l in runs) {
+        stopsOf(l).pickupPad(shift + travel * (l - lap));
+      }
+    });
+    // …gives way to the disposal site as the truck turns off the road.
+    // At the start of a looped run the bunker still holds the last load.
+    final siteTruck = _Truck(
+      this,
+      canvas,
+      layout.siteCamera,
+      layout,
+      0,
+      p < 0.5 ? 1.0 : p,
+    );
+    faded(site, () {
+      siteTruck.disposalSite(size, layout.siteOffset(p));
+    });
+
     _shadow(canvas, cam);
     _ping(canvas, cam);
     _speedStreaks(canvas, cam);
     _headlightBeams(canvas, cam);
     truck.paint();
-    for (final l in runs) {
-      stopsOf(l).pickupFront(shift + travel * (l - lap));
-    }
+    faded(1 - site, () {
+      for (final l in runs) {
+        stopsOf(l).pickupFront(shift + travel * (l - lap));
+      }
+    });
   }
 
   // ── Scenery ───────────────────────────────────────────────────────────────
@@ -526,6 +667,8 @@ class TruckScenePainter extends CustomPainter {
   }
 
   void _speedStreaks(Canvas canvas, Camera3D cam) {
+    // Trails stream behind a truck driving forward, not one reversing.
+    if (TruckSceneLayout.reversing(drive.progress) > 0) return;
     final s = drive.speed * TruckSceneLayout.groundRate(drive.progress);
     if (s < 0.04) return;
     const rear = TruckSceneLayout.rearX - 0.2;
@@ -716,6 +859,7 @@ class TruckScenePainter extends CustomPainter {
 }
 
 /// Deterministic pseudo-random 0..1 for particle layouts.
+
 double _hash(int i) {
   final v = math.sin(i * 12.9898 + 78.233) * 43758.5453;
   return v - v.floorToDouble();
@@ -823,10 +967,13 @@ class _Truck {
 
   void paint() {
     final angle =
-        -(layout.distance(p) + TruckSceneLayout.sceneryTravel * drive.lap) / _r;
+        -(layout.distance(p) + TruckSceneLayout.lapDistance * drive.lap) / _r;
 
     for (final x in _wheels) {
       _farWheel(x);
+    }
+    for (final x in _wheels.take(2)) {
+      _mudguard(x, far: true);
     }
     _prism(
       [
@@ -853,17 +1000,28 @@ class _Truck {
       _c,
       (n, path, rect) => _flat(const Color(0xFF242C3A), n),
     );
+    // Far-side twins of the near-side fittings: the truck is symmetric,
+    // so it looks the same however far it turns.
+    _sideMirror(far: true);
+    _fuelTank(far: true);
     _rearLights();
     _hydraulicRam();
     _dumpBed();
-    _cabBody();
-    _extras();
+    // Twin stacks stand behind the cab: in front of the bed, hidden by the
+    // cab when seen head-on.
+    _exhaust(-1.05);
+    _exhaust(1.05);
+    // Rear axles go before the cab: seen head-on (mid-turn) the cab hides
+    // them; from the side they never overlap it.
     for (final x in _wheels.take(2)) {
       _mudguard(x);
     }
-    for (final x in _wheels) {
+    for (final x in _wheels.take(2)) {
       _nearWheel(x, angle);
     }
+    _cabBody();
+    _extras();
+    _nearWheel(_wheels.last, angle);
     _bumper();
   }
 
@@ -954,8 +1112,9 @@ class _Truck {
     double x,
     double y,
     double z,
-    void Function() draw,
-  ) {
+    void Function() draw, {
+    double? width,
+  }) {
     final o = map(x, y, z);
     final m = cam.planeMatrix(
       o,
@@ -964,6 +1123,11 @@ class _Truck {
     );
     canvas.save();
     canvas.transform(m);
+    if (cam.mirror && width != null) {
+      // Seen from the other side: lettering still reads left to right.
+      canvas.translate(width, 0);
+      canvas.scale(-1, 1);
+    }
     draw();
     canvas.restore();
   }
@@ -1143,7 +1307,7 @@ class _Truck {
       _Text.express.paint(canvas, const Offset(160, 22));
       _Text.wasteSolutions.paint(canvas, const Offset(164, 90));
       _Text.tagline.paint(canvas, const Offset(36, 146));
-    });
+    }, width: _Text.bedDecalWidth);
     canvas.restore();
 
     // Near top rail, then the headboard front and the canopy over the cab.
@@ -1253,12 +1417,16 @@ class _Truck {
     final h = _loadProfile(nx);
     const x0 = _bedRear + 0.12, x1 = _bedFront - 0.14;
     const z0 = -_bedHalf + 0.12, z1 = _bedHalf - 0.12;
+    // The mirrored (far-side) view reflects z; reflect the random layout
+    // too so the load looks the same from both sides of the turn.
+    final flip = cam.mirror;
+    int side(int j) => flip ? nz - j : j;
     V3 pt(int i, int j) {
       final w = j / nz * 2 - 1;
       final edge = i == 0 || i == nx || j == 0 || j == nz;
       final y =
           h[i] * (0.86 + 0.14 * (1 - w * w)) +
-          (edge ? 0 : _lump(i, j) * 0.22 * math.min(1.0, h[i] * 2));
+          (edge ? 0 : _lump(i, side(j)) * 0.22 * math.min(1.0, h[i] * 2));
       return _bed(
         x0 + (x1 - x0) * i / nx,
         _bedFloor + y,
@@ -1272,7 +1440,7 @@ class _Truck {
         if (h[i] < 0.02 && h[i + 1] < 0.02) continue;
         final a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1);
         final d = pt(i, j + 1);
-        final base = _grime(i * 31 + j * 7);
+        final base = _grime(i * 31 + (flip ? nz - 1 - j : j) * 7);
         quads.add((
           cam.depth((a + c) * 0.5),
           cam.polygon([a, b, c, d]),
@@ -1291,7 +1459,7 @@ class _Truck {
       if (_load < (k + 1) / 17) continue;
       final i = (1 + _hash(k * 5 + 1) * (nx - 2)).floor();
       if (h[i] < 0.18) continue;
-      final z = (_hash(k * 5 + 2) - 0.5) * 1.7;
+      final z = (_hash(k * 5 + 2) - 0.5) * 1.7 * (flip ? -1 : 1);
       final pos = _bed(
         x0 + (x1 - x0) * (i + _hash(k * 5 + 3) - 0.5) / nx,
         _bedFloor + h[i] * 0.95 + 0.05,
@@ -1310,7 +1478,7 @@ class _Truck {
     }
   }
 
-  void _mudguard(double x) {
+  void _mudguard(double x, {bool far = false}) {
     _prism(
       [
         Offset(x - 0.78, 1.18),
@@ -1318,8 +1486,8 @@ class _Truck {
         Offset(x + 0.78, 1.24),
         Offset(x - 0.78, 1.24),
       ],
-      0.9,
-      1.38,
+      far ? -1.38 : 0.9,
+      far ? -0.9 : 1.38,
       _c,
       (n, path, r) => _flat(const Color(0xFF151A24), n),
     );
@@ -1346,7 +1514,38 @@ class _Truck {
 
   /// A piece of mixed refuse at screen point [c] ([s] = pixels per metre):
   /// mostly rubbish bags, plus cardboard, bottles, tyres, paper and cans.
-  void _debris(Offset c, double s, int k, double spin) {
+  /// Waste sprites are recorded once (at size 100, unrotated) and replayed
+  /// with one draw call: far cheaper than re-issuing every shape per frame.
+  static final _sprites = <int, ui.Picture>{};
+
+  void _sprite(
+    int key,
+    Offset c,
+    double s,
+    double spin,
+    void Function(_Truck t) draw,
+  ) {
+    final pic = _sprites[key] ??= () {
+      final rec = ui.PictureRecorder();
+      draw(_Truck(owner, Canvas(rec), cam, layout, tx, p));
+      return rec.endRecording();
+    }();
+    canvas
+      ..save()
+      ..translate(c.dx, c.dy)
+      ..rotate(spin)
+      ..scale(s / 100)
+      ..drawPicture(pic)
+      ..restore();
+  }
+
+  void _debris(Offset c, double s, int k, double spin) =>
+      _sprite(k, c, s, spin, (t) => t._debrisShape(Offset.zero, 100, k, 0));
+
+  void _drum(Offset c, double s, double spin) =>
+      _sprite(-1, c, s, spin, (t) => t._drumShape(Offset.zero, 100, 0));
+
+  void _debrisShape(Offset c, double s, int k, double spin) {
     switch (k % 9) {
       case 2:
       case 7:
@@ -1642,7 +1841,7 @@ class _Truck {
   }
 
   /// A yellow hazardous-waste drum.
-  void _drum(Offset c, double s, double spin) {
+  void _drumShape(Offset c, double s, double spin) {
     canvas.save();
     canvas.translate(c.dx, c.dy);
     canvas.rotate(spin);
@@ -1864,53 +2063,425 @@ class _Truck {
 
   // ── Disposal facility (act 4) ─────────────────────────────────────────────
 
-  /// Centre x of the tipping pit, just behind the truck once it is parked.
-  double _bayX(double shift) =>
-      layout.stageX(3) +
-      shift -
-      (TruckSceneLayout.frontX - TruckSceneLayout.rearX) -
-      1.35;
+  /// The whole disposal site around the truck: compacted dirt yard, tyre
+  /// tracks, landfill cells behind a perimeter fence with gulls wheeling
+  /// over them, a floodlight mast and the tipping bunker. [off] slides it
+  /// along as the truck reverses in (or drives away on a looped run).
+  void disposalSite(Size size, double off) {
+    final bx = TruckSceneLayout.rearX - 1.35 + off;
+    const h = TruckSceneLayout.roadHalf;
+
+    // Dirt yard: warm compacted soil fading into the page at the sides.
+    final yard = cam.polygon([
+      V3(-h, 0.002, -16),
+      V3(h, 0.002, -16),
+      V3(h, 0.002, 8),
+      V3(-h, 0.002, 8),
+    ]);
+    canvas.drawPath(
+      yard,
+      Paint()
+        ..shader = TruckScenePainter._fade(
+          layout.size,
+          const Color(0xFF9C8E76),
+          0.96,
+        ),
+    );
+    // Darker, damp ground towards the landfill.
+    canvas.drawPath(
+      cam.polygon([
+        V3(-h, 0.003, -16),
+        V3(h, 0.003, -16),
+        V3(h, 0.003, -5),
+        V3(-h, 0.003, -5),
+      ]),
+      Paint()
+        ..shader = TruckScenePainter._fade(
+          layout.size,
+          const Color(0xFF6E624F),
+          0.55,
+        ),
+    );
+    // Gravel and clods scattered over the yard (they slide with the ground).
+    final dark = Path(), light = Path();
+    for (var k = 0; k < 90; k++) {
+      final x = ((_hash(k + 600) * 2 * h + off) % (2 * h)) - h;
+      final z = -14 + _hash(k + 601) * 21;
+      final pos = V3(x, 0.004, z);
+      final c = cam.project(pos);
+      final r =
+          (0.05 + 0.1 * _hash(k + 602)) * cam.scale * cam.perspective(pos);
+      (k.isEven ? dark : light).addOval(
+        Rect.fromCenter(center: c, width: r * 2.2, height: r * 0.9),
+      );
+    }
+    canvas.drawPath(
+      dark,
+      Paint()..color = const Color(0xFF5E5242).withValues(alpha: 0.5),
+    );
+    canvas.drawPath(
+      light,
+      Paint()..color = const Color(0xFFC2B59B).withValues(alpha: 0.5),
+    );
+    // Tyre tracks running from the bunker out to the haul road.
+    for (final z in const [-0.95, 0.95]) {
+      final x0 = bx + _pitHx + 0.3;
+      canvas.drawPath(
+        cam.polygon([
+          V3(x0, 0.005, z - 0.3),
+          V3(h, 0.005, z - 0.3),
+          V3(h, 0.005, z + 0.3),
+          V3(x0, 0.005, z + 0.3),
+        ]),
+        Paint()
+          ..shader = TruckScenePainter._fade(
+            layout.size,
+            const Color(0xFF5A4E3E),
+            0.4,
+          ),
+      );
+      // Tread marks.
+      final tread = Paint()
+        ..color = const Color(0xFF3F362B).withValues(alpha: 0.35)
+        ..strokeWidth = 1.2;
+      final marks = Path();
+      for (var x = x0 + ((off % 0.5) + 0.5) % 0.5; x < h; x += 0.5) {
+        final a = cam.project(V3(x, 0.006, z - 0.28));
+        final b = cam.project(V3(x + 0.18, 0.006, z + 0.28));
+        marks
+          ..moveTo(a.dx, a.dy)
+          ..lineTo(b.dx, b.dy);
+      }
+      canvas.drawPath(marks, tread..style = PaintingStyle.stroke);
+    }
+    // Landfill cells beyond the fence, far ones first.
+    final cells = <(V3, double, double, double, int)>[
+      (V3(bx - 14, 0, -12.5), 5.0, 2.6, 2.4, 1),
+      (V3(bx + 15, 0, -12), 4.2, 2.4, 2.1, 2),
+      (V3(bx + 4, 0, -11.5), 6.0, 3.0, 3.2, 3),
+      (V3(bx - 5, 0, -9.5), 4.0, 2.2, 1.9, 4),
+      (V3(bx + 11, 0, -8.8), 2.8, 1.6, 1.2, 5),
+    ]..sort((u, v) => cam.depth(u.$1).compareTo(cam.depth(v.$1)));
+    for (final (c, rx, rz, height, seed) in cells) {
+      if ((c.x).abs() > h + rx) continue;
+      _heap(c, rx, rz, height, seed);
+    }
+    _gulls(bx);
+    _fence(off);
+    _floodlight(V3(bx - _pitHx - 1.6, 0, -3.4));
+
+    disposalBay(bx);
+  }
+
+  /// Low-poly mound of refuse with litter on its surface.
+  void _heap(V3 c, double rx, double rz, double height, int seed) {
+    const rings = 4, segs = 12;
+    V3 pt(int i, int j) {
+      final rho = i / rings;
+      final a = j / segs * math.pi * 2;
+      final jj = j % segs;
+      final bump = 1 + 0.14 * math.sin(a * 3 + seed) + 0.08 * _lump(seed, jj);
+      final lump = i == 0 || i == rings ? 0.0 : _lump(i + seed * 5, jj) * 0.3;
+      return V3(
+        c.x + math.cos(a) * rho * rx * bump,
+        height * math.pow(1 - rho * rho, 1.2).toDouble() + lump,
+        c.z + math.sin(a) * rho * rz * bump,
+      );
+    }
+
+    final quads = <(List<V3>, Color)>[];
+    for (var i = 0; i < rings; i++) {
+      for (var j = 0; j < segs; j++) {
+        // Weathered cover soil on top, raw refuse on the flanks (a few
+        // tones per heap so facets batch into a handful of draws).
+        final raw = _grime(seed * 97 + (i * 19 + j * 3) % 5);
+        final base = i == 0
+            ? Color.lerp(raw, const Color(0xFF8A7C63), 0.55)!
+            : raw;
+        quads.add((
+          [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)],
+          Color.lerp(base, const Color(0xFFB9C2CC), 0.18)!,
+        ));
+      }
+    }
+    _drawMesh(quads, 0.06);
+    final specks = <(Offset, double, int)>[];
+    for (var k = 0; k < 6; k++) {
+      final rho = math.sqrt(_hash(seed * 31 + k)) * 0.8;
+      final a = _hash(seed * 31 + k + 7) * math.pi * 2;
+      final pos = V3(
+        c.x + math.cos(a) * rho * rx,
+        height * math.pow(1 - rho * rho, 1.2).toDouble() * 0.9 - 0.08,
+        c.z + math.sin(a) * rho * rz,
+      );
+      specks.add((
+        cam.project(pos),
+        cam.scale * cam.perspective(pos) * 0.6,
+        seed * 7 + k,
+      ));
+    }
+    _specks(specks);
+  }
+
+  /// Heightfield quads drawn in a few batched draws: facets turned away
+  /// are skipped (a mound's visible facets don't overlap), the rest are
+  /// grouped by their lit colour.
+  void _drawMesh(List<(List<V3>, Color)> quads, double lift) {
+    final bins = <int, Path>{};
+    for (final (q, base) in quads) {
+      final n = _upNormal(q[0], q[1], q[2], q[3]);
+      if (!cam.faces(n)) continue;
+      final l = (TruckScenePainter.lambert(n) * 24).round() / 24;
+      final key = TruckScenePainter.shade(base, l + lift).toARGB32();
+      var pts = [for (final v in q) cam.project(v)];
+      var area = 0.0;
+      for (var i = 0; i < 4; i++) {
+        final u = pts[i], v = pts[(i + 1) % 4];
+        area += u.dx * v.dy - v.dx * u.dy;
+      }
+      if (area < 0) pts = pts.reversed.toList();
+      (bins[key] ??= Path()).addPolygon(pts, true);
+    }
+    bins.forEach((c, path) => canvas.drawPath(path, Paint()..color = Color(c)));
+  }
+
+  static const _speckColors = [
+    Color(0xFF1E2622),
+    Color(0xFFB08A5A),
+    Color(0xFF2F5E2A),
+    Color(0xFFE8E4DA),
+    Color(0xFF34477A),
+    Color(0xFF15171B),
+  ];
+
+  /// Distant litter: bags, boxes and scraps as simple shapes, batched by
+  /// colour (too small to need the full sprites).
+  void _specks(List<(Offset, double, int)> items) {
+    final bins = <int, Path>{};
+    for (final (c, s, k) in items) {
+      final color = _speckColors[k % _speckColors.length];
+      final r = s * (0.11 + 0.06 * _hash(k + 77));
+      final path = bins[color.toARGB32()] ??= Path();
+      if (color == _speckColors[1]) {
+        path.addRect(
+          Rect.fromCenter(center: c, width: r * 1.7, height: r * 1.25),
+        );
+      } else {
+        path.addOval(Rect.fromCenter(center: c, width: r * 2, height: r * 1.6));
+      }
+    }
+    bins.forEach((c, path) => canvas.drawPath(path, Paint()..color = Color(c)));
+  }
+
+  /// Gulls circling over the landfill, flapping lazily.
+  void _gulls(double bx) {
+    final ink = Paint()
+      ..color = const Color(0xFF3A4150).withValues(alpha: 0.75)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final birds = Path();
+    for (var k = 0; k < 7; k++) {
+      final speed = 0.25 + 0.15 * _hash(k + 700);
+      final a = drive.time * speed * (k.isEven ? 1 : -1) + k * 1.7;
+      final r = 2.2 + 2.6 * _hash(k + 701);
+      final pos = V3(
+        bx + (k - 3) * 3.2 + math.cos(a) * r,
+        4.6 + 1.6 * _hash(k + 702) + 0.3 * math.sin(a * 2),
+        -10.5 + math.sin(a) * r * 0.5,
+      );
+      final c = cam.project(pos);
+      final s = 0.32 * cam.scale * cam.perspective(pos);
+      final flap = math.sin(drive.time * (6 + 3 * _hash(k + 703)) + k) * 0.5;
+      ink.strokeWidth = math.max(1.0, s * 0.14);
+      birds.addPath(
+        Path()
+          ..moveTo(c.dx - s, c.dy - s * (0.25 + flap))
+          ..quadraticBezierTo(c.dx - s * 0.45, c.dy - s * 0.45, c.dx, c.dy)
+          ..quadraticBezierTo(
+            c.dx + s * 0.45,
+            c.dy - s * 0.45,
+            c.dx + s,
+            c.dy - s * (0.25 + flap),
+          ),
+        Offset.zero,
+      );
+    }
+    canvas.drawPath(birds, ink);
+  }
+
+  /// Chain-link perimeter fence between the yard and the landfill.
+  void _fence(double off) {
+    const z = -6.6, top = 1.7, h = TruckSceneLayout.roadHalf;
+    final post = Paint()
+      ..color = const Color(0xFF6B737E)
+      ..strokeWidth = math.max(1.2, 0.05 * cam.scale);
+    final rail = Paint()
+      ..color = const Color(0xFF7D8590).withValues(alpha: 0.8)
+      ..strokeWidth = math.max(1.0, 0.03 * cam.scale);
+    // Mesh: a faint diagonal weave between the rails.
+    final mesh = Paint()
+      ..color = const Color(0xFF8D96A1).withValues(alpha: 0.28)
+      ..strokeWidth = 0.8;
+    canvas.drawLine(
+      cam.project(V3(-h, top, z)),
+      cam.project(V3(h, top, z)),
+      rail,
+    );
+    canvas.drawLine(
+      cam.project(V3(-h, 0.15, z)),
+      cam.project(V3(h, 0.15, z)),
+      rail,
+    );
+    final start = ((off % 3) + 3) % 3 - h;
+    void seg(Path p, V3 a, V3 b) {
+      final u = cam.project(a), v = cam.project(b);
+      p
+        ..moveTo(u.dx, u.dy)
+        ..lineTo(v.dx, v.dy);
+    }
+
+    final weave = Path();
+    for (var x = start; x < h; x += 0.5) {
+      seg(weave, V3(x, 0.15, z), V3(x + 1.55, top, z));
+      seg(weave, V3(x + 1.55, 0.15, z), V3(x, top, z));
+    }
+    canvas.drawPath(weave, mesh..style = PaintingStyle.stroke);
+    final posts = Path();
+    for (var x = start; x < h; x += 3) {
+      seg(posts, V3(x, 0, z), V3(x, top + 0.15, z));
+    }
+    canvas.drawPath(posts, post..style = PaintingStyle.stroke);
+  }
+
+  /// Site floodlight mast with a warm lamp.
+  void _floodlight(V3 foot) {
+    const height = 5.2;
+    final top = V3(foot.x, height, foot.z);
+    canvas.drawLine(
+      cam.project(foot),
+      cam.project(top),
+      Paint()
+        ..color = const Color(0xFF4A5260)
+        ..strokeWidth = math.max(1.5, 0.08 * cam.scale),
+    );
+    final head = cam.project(V3(foot.x + 0.3, height + 0.05, foot.z));
+    final w = 0.55 * cam.scale * cam.perspective(top);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: head, width: w, height: w * 0.4),
+        Radius.circular(w * 0.08),
+      ),
+      Paint()..color = const Color(0xFF2B313B),
+    );
+    TruckScenePainter.glow(
+      canvas,
+      head + Offset(0, w * 0.2),
+      w * 1.4,
+      w * 0.7,
+      const Color(0xFFFFE7A8).withValues(alpha: 0.55),
+    );
+  }
 
   /// Pit, dumped pile, falling stream and dust (drawn before the truck).
-  void disposalBay(double shift) {
-    final bx = _bayX(shift);
-    if (bx.abs() > TruckSceneLayout.roadHalf - 1) return;
-    const hx = 1.75, hz = 2.05;
+  void disposalBay(double bx) {
+    const hx = _pitHx, hz = _pitHz, depth = _pitDepth;
+    V3 w(double x, double y, double z) => V3(x, y, z);
 
-    // Recessed pit.
+    // Concrete tipping apron: the road gives way to the facility here.
+    const ax0 = -hx - 1.1, ax1 = hx + 1.6, az = 3.25;
+    final apron = cam.polygon([
+      V3(bx + ax0, 0.006, -az),
+      V3(bx + ax1, 0.006, -az),
+      V3(bx + ax1, 0.006, az),
+      V3(bx + ax0, 0.006, az),
+    ]);
+    final ab = apron.getBounds();
+    canvas.drawPath(
+      apron,
+      Paint()
+        ..shader = ui.Gradient.linear(ab.topCenter, ab.bottomCenter, const [
+          Color(0xFF8E96A1),
+          Color(0xFFC3C9D1),
+        ]),
+    );
+    // Expansion joints in the slab.
+    final joint = Paint()
+      ..color = const Color(0xFF5E6672).withValues(alpha: 0.45)
+      ..strokeWidth = 1;
+    for (final x in [ax0 + 0.9, hx + 0.8]) {
+      canvas.drawLine(
+        cam.project(V3(bx + x, 0.008, -az)),
+        cam.project(V3(bx + x, 0.008, az)),
+        joint,
+      );
+    }
+
+    // Sunken pit: seen only through its opening.
     final pit = cam.polygon([
       V3(bx - hx, 0.012, -hz),
       V3(bx + hx, 0.012, -hz),
       V3(bx + hx, 0.012, hz),
       V3(bx - hx, 0.012, hz),
     ]);
-    final pb = pit.getBounds();
-    canvas.drawPath(
-      pit,
-      Paint()
-        ..shader = ui.Gradient.radial(pb.center, pb.longestSide * 0.6, const [
-          Color(0xFF05070B),
-          Color(0xFF131B28),
-        ]),
-    );
-    // Hazard-striped rim.
-    final stripe = Paint()..color = const Color(0xFFFFC21A);
-    const step = 2 * hx / 14;
-    for (var i = 0; i < 14; i += 2) {
-      final x = bx - hx + i * step;
-      for (final z in const [hz, -hz]) {
-        final dz = z > 0 ? -0.16 : 0.16;
-        canvas.drawPath(
-          cam.polygon([
-            V3(x, 0.014, z),
-            V3(x + step, 0.014, z),
-            V3(x + step - 0.1, 0.014, z + dz),
-            V3(x - 0.1, 0.014, z + dz),
+    canvas.save();
+    canvas.clipPath(pit);
+    canvas.drawPath(pit, Paint()..color = const Color(0xFF07090D));
+    // Inner walls (only those facing the camera), darker with depth.
+    void innerWall(List<V3> pts, V3 n) {
+      if (!cam.faces(n)) return;
+      final top = cam.project(V3(pts[0].x, 0, pts[0].z));
+      final bottom = cam.project(V3(pts[0].x, -depth, pts[0].z));
+      canvas.drawPath(
+        cam.polygon(pts),
+        Paint()
+          ..shader = ui.Gradient.linear(top, bottom, [
+            TruckScenePainter.shade(
+              const Color(0xFF6F7782),
+              TruckScenePainter.lambert(n),
+            ),
+            const Color(0xFF0B0E13),
           ]),
-          stripe,
-        );
-      }
+      );
     }
+
+    innerWall([
+      w(bx - hx, 0, -hz),
+      w(bx + hx, 0, -hz),
+      w(bx + hx, -depth, -hz),
+      w(bx - hx, -depth, -hz),
+    ], const V3(0, 0, 1));
+    innerWall([
+      w(bx - hx, 0, hz),
+      w(bx - hx, 0, -hz),
+      w(bx - hx, -depth, -hz),
+      w(bx - hx, -depth, hz),
+    ], const V3(1, 0, 0));
+    innerWall([
+      w(bx + hx, 0, -hz),
+      w(bx + hx, 0, hz),
+      w(bx + hx, -depth, hz),
+      w(bx + hx, -depth, -hz),
+    ], const V3(-1, 0, 0));
+    // Older refuse already lying on the pit floor.
+    _specks([
+      for (var k = 0; k < 10; k++)
+        () {
+          final pos = V3(
+            bx + (_hash(k + 300) - 0.5) * 2 * hx * 0.9,
+            -depth + 0.12 + _hash(k + 301) * 0.2,
+            (_hash(k + 302) - 0.5) * 2 * hz * 0.9,
+          );
+          return (cam.project(pos), cam.scale * cam.perspective(pos), k + 40);
+        }(),
+    ]);
+    canvas.restore();
+
+    // Retaining walls on the far side and the back of the bunker.
+    const wallH = 1.05, wt = 0.28;
+    _block(bx - hx - wt, bx + hx + 0.5, 0, wallH, -hz - wt, -hz);
+    _block(bx - hx - wt, bx - hx, 0, wallH, -hz, hz);
+    _signBoard(bx - 1.3, -hz - wt);
     final done = TruckSceneLayout.smooth((_dumpT - 0.78) / 0.2);
     final glow = 0.4 + 0.6 * math.max(math.sin(math.pi * _dumpT), done);
     canvas.drawPath(
@@ -1921,8 +2492,29 @@ class _Truck {
         ..color = BrandColors.lime.withValues(alpha: 0.5 * glow),
     );
 
+    // The pile and the stream rise out of the pit: below ground they show
+    // only through the opening, above it they show everywhere.
+    final nl = cam.project(V3(bx - hx, 0, hz));
+    final nr = cam.project(V3(bx + hx, 0, hz));
+    final above = Path()
+      ..moveTo(nl.dx - 400, nl.dy)
+      ..lineTo(nl.dx, nl.dy)
+      ..lineTo(nr.dx, nr.dy)
+      ..lineTo(nr.dx + 400, nr.dy)
+      ..lineTo(nr.dx + 400, -1e5)
+      ..lineTo(nl.dx - 400, -1e5)
+      ..close();
+    canvas.save();
+    // The opening lies above its near rim, so this half-plane covers it.
+    canvas.clipPath(above);
     _dumpedPile(bx);
     _stream(bx);
+    canvas.restore();
+
+    // Low kerb on the near side with hazard stripes, and a wheel stop
+    // where the truck reverses up to the edge.
+    _block(bx - hx - wt, bx + hx, 0, 0.22, hz, hz + 0.22, stripes: true);
+    _block(bx + hx + 0.12, bx + hx + 0.36, 0, 0.16, -1.3, 1.3, stripes: true);
 
     // Processed: expanding eco scan rings and rising sparks.
     if (done <= 0) return;
@@ -1961,12 +2553,140 @@ class _Truck {
     }
   }
 
+  static const _pitHx = 1.75, _pitHz = 2.05, _pitDepth = 1.1;
+
+  /// Top of the dumped heap: it starts on the old refuse at the bottom of
+  /// the pit and ends up mounded above ground level.
+  static double _pileBase() => -_pitDepth + 0.25;
+  static double _pileHeight(double out) => (_pitDepth + 0.45) * out;
+
+  /// Concrete box in world space; only faces turned to the camera are
+  /// drawn, so no sorting is needed.
+  void _block(
+    double x0,
+    double x1,
+    double y0,
+    double y1,
+    double z0,
+    double z1, {
+    bool stripes = false,
+  }) {
+    const concrete = Color(0xFFB4BBC4);
+    void face(List<V3> pts, V3 n) {
+      if (!cam.faces(n)) return;
+      final path = cam.polygon(pts);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = TruckScenePainter.shade(
+            concrete,
+            TruckScenePainter.lambert(n),
+          ),
+      );
+      if (!stripes || n.y != 0) return;
+      // Yellow/black chevrons along the side faces (kept inside the face,
+      // so no clip is needed).
+      final horizontal = n.z != 0;
+      final len = horizontal ? x1 - x0 : z1 - z0;
+      final count = math.max(2, (len / 0.35).round());
+      final lean = 0.18 / len;
+      final stripe = Path();
+      for (var i = 0; i < count; i += 2) {
+        final t0 = i / count * (1 - lean), t1 = (i + 1) / count * (1 - lean);
+        V3 at(double t, double y, double lean) => horizontal
+            ? V3(x0 + (x1 - x0) * t + lean, y, n.z > 0 ? z1 : z0)
+            : V3(n.x > 0 ? x1 : x0, y, z0 + (z1 - z0) * t + lean);
+        stripe.addPolygon([
+          for (final v in [
+            at(t0, y1, 0),
+            at(t1, y1, 0),
+            at(t1, y0, 0.18),
+            at(t0, y0, 0.18),
+          ])
+            cam.project(v),
+        ], true);
+      }
+      canvas.drawPath(stripe, Paint()..color = const Color(0xFFFFC21A));
+    }
+
+    face([
+      V3(x0, y1, z0),
+      V3(x1, y1, z0),
+      V3(x1, y1, z1),
+      V3(x0, y1, z1),
+    ], const V3(0, 1, 0));
+    face([
+      V3(x0, y1, z1),
+      V3(x1, y1, z1),
+      V3(x1, y0, z1),
+      V3(x0, y0, z1),
+    ], const V3(0, 0, 1));
+    face([
+      V3(x1, y1, z0),
+      V3(x0, y1, z0),
+      V3(x0, y0, z0),
+      V3(x1, y0, z0),
+    ], const V3(0, 0, -1));
+    face([
+      V3(x1, y1, z1),
+      V3(x1, y1, z0),
+      V3(x1, y0, z0),
+      V3(x1, y0, z1),
+    ], const V3(1, 0, 0));
+    face([
+      V3(x0, y1, z0),
+      V3(x0, y1, z1),
+      V3(x0, y0, z1),
+      V3(x0, y0, z0),
+    ], const V3(-1, 0, 0));
+  }
+
+  /// "DISPOSAL SITE" board on two posts behind the far wall.
+  void _signBoard(double x, double z) {
+    const w = 2.6, h = 0.62, y = 1.45;
+    for (final px in [x - w / 2 + 0.25, x + w / 2 - 0.25]) {
+      canvas.drawLine(
+        cam.project(V3(px, 0, z - 0.1)),
+        cam.project(V3(px, y, z - 0.1)),
+        Paint()
+          ..color = const Color(0xFF3A4250)
+          ..strokeWidth = math.max(1.5, 0.07 * cam.scale),
+      );
+    }
+    final board = cam.polygon([
+      V3(x - w / 2, y + h, z),
+      V3(x + w / 2, y + h, z),
+      V3(x + w / 2, y, z),
+      V3(x - w / 2, y, z),
+    ]);
+    canvas.drawPath(board, Paint()..color = BrandColors.ink);
+    canvas.drawPath(
+      cam.polygon([
+        V3(x - w / 2, y + 0.07, z + 0.001),
+        V3(x + w / 2, y + 0.07, z + 0.001),
+        V3(x + w / 2, y, z + 0.001),
+        V3(x - w / 2, y, z + 0.001),
+      ]),
+      Paint()..color = BrandColors.lime,
+    );
+    final label = _Text.disposal;
+    _withPlane(
+      (a, b, c) => V3(a, b, c),
+      x - label.width / 200,
+      y + h - 0.1,
+      z + 0.002,
+      () => label.paint(canvas, Offset.zero),
+      width: label.width,
+    );
+  }
+
   /// Mound in the pit; grows with the share of the load dumped.
   void _dumpedPile(double bx) {
     final out = _dump.out;
     if (out <= 0.002) return;
-    final height = 1.15 * out;
-    final rx = 0.45 + 1.15 * math.sqrt(out), rz = rx * 0.95;
+    final base = _pileBase();
+    final height = _pileHeight(out);
+    final rx = 0.6 + 1.0 * math.sqrt(out), rz = rx * 1.05;
     const rings = 5, segs = 18;
     final cx = bx - 0.15;
     V3 pt(int i, int j) {
@@ -1977,38 +2697,31 @@ class _Truck {
       final lump = i == 0 || i == rings ? 0.0 : _lump(i, jj) * 0.18 * out;
       return V3(
         cx + math.cos(a) * rho * rx * bump,
-        0.02 + height * math.pow(1 - rho * rho, 1.3).toDouble() + lump,
+        base + height * math.pow(1 - rho * rho, 1.3).toDouble() + lump,
         math.sin(a) * rho * rz * bump,
       );
     }
 
-    final quads = <(double, Path, Color)>[];
+    final quads = <(List<V3>, Color)>[];
     for (var i = 0; i < rings; i++) {
       for (var j = 0; j < segs; j++) {
-        final a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1);
-        final d = pt(i, j + 1);
-        final base = _grime(i * 19 + j * 3);
         quads.add((
-          cam.depth((a + c) * 0.5),
-          cam.polygon([a, b, c, d]),
-          TruckScenePainter.shade(
-            base,
-            TruckScenePainter.lambert(_upNormal(a, b, c, d)) + 0.04,
-          ),
+          [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)],
+          _grime((i * 19 + j * 3) % 7),
         ));
       }
     }
-    _drawSorted(quads);
+    _drawMesh(quads, 0.04);
 
     // Refuse on the mound: more of it shows as the pile grows.
     final items = <(double, V3, int)>[];
-    final count = (22 * out).floor();
+    final count = (14 * out).floor();
     for (var k = 0; k < count; k++) {
       final rho = math.sqrt(_hash(k * 3 + 400)) * 0.85;
       final a = _hash(k * 3 + 401) * math.pi * 2;
       final pos = V3(
         cx + math.cos(a) * rho * rx,
-        0.06 + height * math.pow(1 - rho * rho, 1.3).toDouble(),
+        base + 0.04 + height * math.pow(1 - rho * rho, 1.3).toDouble(),
         math.sin(a) * rho * rz,
       );
       items.add((cam.depth(pos), pos, k + 3));
@@ -2031,13 +2744,13 @@ class _Truck {
         ? math.min(1.0, math.sin(math.pi * out) * 2.2)
         : 0.0;
     if (flow <= 0) return;
-    final pileTop = 0.02 + 1.15 * out;
+    final pileTop = _pileBase() + _pileHeight(out);
 
     // Bulk sheet of material sliding off the lip.
     final l0 = _bed(_bedRear - 0.05, _bedFloor + 0.1, -1.0);
     final l1 = _bed(_bedRear - 0.05, _bedFloor + 0.1, 1.0);
-    final g0 = V3(bx + 0.2, pileTop * 0.7, -0.9);
-    final g1 = V3(bx + 0.2, pileTop * 0.7, 0.9);
+    final g0 = V3(bx + 0.2, pileTop - 0.1, -0.9);
+    final g1 = V3(bx + 0.2, pileTop - 0.1, 0.9);
     canvas.drawPath(
       cam.polygon([l0, l1, g1, g0]),
       Paint()
@@ -2061,7 +2774,7 @@ class _Truck {
         e.y + 0.4 * tt - 4.9 * tt * tt,
         e.z,
       );
-      if (pos.y < pileTop * 0.6) continue;
+      if (pos.y < pileTop - 0.15) continue;
       final s = cam.scale * cam.perspective(pos);
       if (j % 3 == 0) {
         // Bags, boxes and bottles tumbling out with the bulk.
@@ -2086,7 +2799,7 @@ class _Truck {
       final ph = (drive.time * 0.55 + k / 7) % 1;
       final pos = V3(
         bx + math.cos(k * 2.1) * 1.1,
-        pileTop * 0.6 + ph * 1.8,
+        math.max(pileTop, 0.0) + ph * 1.8,
         math.sin(k * 2.1) * 1.1,
       );
       final rad = (0.35 + ph * 0.95) * cam.scale;
@@ -2183,7 +2896,7 @@ class _Truck {
     // Door lettering.
     _withPlane(_b, 2.4, 1.6, 1.204, () {
       _Text.door.paint(canvas, Offset.zero);
-    });
+    }, width: _Text.door.width);
     canvas.restore();
 
     // Grille + headlights on the front face.
@@ -2274,7 +2987,7 @@ class _Truck {
           on.clamp(0.0, 1.0),
         )!,
     );
-    final bc = cam.project(_b(2.95, 3.2, 0.4));
+    final bc = cam.project(_b(2.95, 3.2, 0));
     TruckScenePainter.glow(
       canvas,
       bc,
@@ -2284,9 +2997,14 @@ class _Truck {
       blendMode: BlendMode.plus,
     );
 
-    // Exhaust stack (chrome).
-    final ex0 = cam.project(_b(1.96, 1.0, 1.05));
-    final ex1 = cam.project(_b(1.96, 3.26, 1.05));
+    _sideMirror();
+    _fuelTank();
+  }
+
+  /// Chrome exhaust stack at side [z].
+  void _exhaust(double z) {
+    final ex0 = cam.project(_b(1.96, 1.0, z));
+    final ex1 = cam.project(_b(1.96, 3.26, z));
     final w = 0.11 * cam.scale;
     canvas.drawLine(
       ex0,
@@ -2302,8 +3020,9 @@ class _Truck {
           TileMode.mirror,
         ),
     );
+  }
 
-    // Side mirror.
+  void _sideMirror({bool far = false}) {
     _prism(
       [
         const Offset(3.92, 2.0),
@@ -2311,13 +3030,14 @@ class _Truck {
         const Offset(4.02, 2.6),
         const Offset(3.92, 2.6),
       ],
-      1.2,
-      1.48,
+      far ? -1.48 : 1.2,
+      far ? -1.2 : 1.48,
       _b,
       (n, path, r) => _flat(const Color(0xFF1B2232), n),
     );
+  }
 
-    // Fuel tank (chrome).
+  void _fuelTank({bool far = false}) {
     _prism(
       [
         const Offset(1.9, 0.5),
@@ -2325,8 +3045,8 @@ class _Truck {
         const Offset(2.55, 0.92),
         const Offset(1.9, 0.92),
       ],
-      0.95,
-      1.28,
+      far ? -1.28 : 0.95,
+      far ? -0.95 : 1.28,
       _c,
       (n, path, r) => _metal(const Color(0xFFC9D1DD), n, r, sheen: 0.5),
     );
@@ -2358,16 +3078,50 @@ class _Truck {
       ),
   ];
 
-  void _farWheel(double x) {
-    canvas.drawPath(
-      cam.polygon(_ring(x, _r, -1.3)),
-      Paint()..color = const Color(0xFF06080C),
-    );
-    canvas.drawPath(
-      cam.polygon(_ring(x, _r, -0.95)),
-      Paint()..color = const Color(0xFF0B0E14),
-    );
+  /// Solid rolling surface of a tyre between [z0] and [z1]: what shows of
+  /// it when the wheel is seen edge-on.
+  void _tread(double x, double z0, double z1, Color color) {
+    // From the side the stacked rings already show the tyre's width.
+    if (_wheelFacing > 0.9) return;
+    final a = [for (final v in _ring(x, _r, z0, n: 20)) cam.project(v)];
+    final b = [for (final v in _ring(x, _r, z1, n: 20)) cam.project(v)];
+    // One path; every quad wound the same way so overlaps add up instead
+    // of cancelling.
+    final band = Path();
+    for (var k = 0; k < 20; k++) {
+      final j = (k + 1) % 20;
+      var q = [a[k], a[j], b[j], b[k]];
+      var area = 0.0;
+      for (var i = 0; i < 4; i++) {
+        final u = q[i], v = q[(i + 1) % 4];
+        area += u.dx * v.dy - v.dx * u.dy;
+      }
+      if (area.abs() < 0.01) continue;
+      if (area < 0) q = q.reversed.toList();
+      band.addPolygon(q, true);
+    }
+    canvas.drawPath(band, Paint()..color = color);
   }
+
+  void _farWheel(double x) {
+    _tread(x, -1.34, -0.92, const Color(0xFF0C0F15));
+    // Stacked rings give the tyre its width when seen from the front.
+    for (var i = 0; i <= 4; i++) {
+      canvas.drawPath(
+        cam.polygon(_ring(x, _r, -1.34 + 0.42 * i / 4)),
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFF06080C),
+            const Color(0xFF0B0E14),
+            i / 4,
+          )!,
+      );
+    }
+  }
+
+  /// How squarely the wheel's outer face points at the camera (0 = edge-on).
+  double get _wheelFacing =>
+      (cam.depth(const V3(0, 0, 1)) / math.cos(cam.pitch)).clamp(0.0, 1.0);
 
   void _nearWheel(double x, double angle) {
     const zIn = 0.92, zOut = 1.34;
@@ -2384,6 +3138,7 @@ class _Truck {
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.1 * cam.scale),
     );
 
+    _tread(x, zIn, zOut, const Color(0xFF0C0F15));
     // Tyre body: stacked rings fake the cylinder.
     for (var i = 0; i <= 6; i++) {
       final z = zIn + (zOut - zIn) * i / 6;
@@ -2401,14 +3156,19 @@ class _Truck {
     final tread = Paint()
       ..color = const Color(0xFF3A404C)
       ..strokeWidth = 1.6;
+    tread.style = PaintingStyle.stroke;
+    final blocks = Path();
     for (var k = 0; k < 22; k++) {
       final a = angle + k / 22 * math.pi * 2;
       final ca = math.cos(a), sa = math.sin(a);
       if (sa < -0.2 && ca.abs() < 0.6) continue; // hidden by the ground
-      final p0 = V3(tx + x + ca * _r, _r + sa * _r, zIn + 0.03);
-      final p1 = V3(tx + x + ca * _r, _r + sa * _r, zOut - 0.02);
-      canvas.drawLine(cam.project(p0), cam.project(p1), tread);
+      final p0 = cam.project(V3(tx + x + ca * _r, _r + sa * _r, zIn + 0.03));
+      final p1 = cam.project(V3(tx + x + ca * _r, _r + sa * _r, zOut - 0.02));
+      blocks
+        ..moveTo(p0.dx, p0.dy)
+        ..lineTo(p1.dx, p1.dy);
     }
+    canvas.drawPath(blocks, tread);
     // Outer sidewall.
     final side = cam.polygon(_ring(x, _r, zOut));
     canvas.drawPath(
@@ -2421,19 +3181,26 @@ class _Truck {
           const [0.55, 0.85, 1],
         ),
     );
+    // Face details flatten (and fade) as the wheel turns edge-on.
+    final facing = _wheelFacing;
+    if (facing < 0.12) return;
+    final detail = ((facing - 0.12) / 0.25).clamp(0.0, 1.0);
     // Sidewall tread notches spinning at the rim of the tyre.
     final notch = Paint()
       ..color = const Color(0xFF454C59)
       ..strokeWidth = 1.4;
+    notch.style = PaintingStyle.stroke;
+    final notches = Path();
     for (var k = 0; k < 22; k++) {
       final a = angle + k / 22 * math.pi * 2;
       final d = V3(math.cos(a), math.sin(a), 0);
-      canvas.drawLine(
-        cam.project(V3(tx + x, _r, zOut + 0.001) + d * (_r * 0.86)),
-        cam.project(V3(tx + x, _r, zOut + 0.001) + d * (_r * 0.98)),
-        notch,
-      );
+      final n0 = cam.project(V3(tx + x, _r, zOut + 0.001) + d * (_r * 0.86));
+      final n1 = cam.project(V3(tx + x, _r, zOut + 0.001) + d * (_r * 0.98));
+      notches
+        ..moveTo(n0.dx, n0.dy)
+        ..lineTo(n1.dx, n1.dy);
     }
+    canvas.drawPath(notches, notch);
 
     // Rim.
     final hub = V3(tx + x, _r, zOut + 0.01);
@@ -2454,26 +3221,41 @@ class _Truck {
       Paint()..color = const Color(0xFF8A95A6),
     );
     // Spoke windows + lug nuts rotate with the wheel.
+    final slots = Path(), nuts = Path();
     for (var k = 0; k < 6; k++) {
       final a = angle + k / 6 * math.pi * 2;
       final d = V3(math.cos(a), math.sin(a), 0);
-      final slot = cam.project(hub + d * (_r * 0.34));
-      canvas.drawCircle(
-        slot,
-        0.07 * cam.scale,
-        Paint()..color = const Color(0xFF2B313C),
+      slots.addOval(
+        Rect.fromCenter(
+          center: cam.project(hub + d * (_r * 0.34)),
+          width: 0.14 * cam.scale * facing,
+          height: 0.14 * cam.scale,
+        ),
       );
-      final nut = cam.project(hub + d * (_r * 0.2));
-      canvas.drawCircle(
-        nut,
-        0.035 * cam.scale,
-        Paint()..color = const Color(0xFFE6EAF0),
+      nuts.addOval(
+        Rect.fromCenter(
+          center: cam.project(hub + d * (_r * 0.2)),
+          width: 0.07 * cam.scale * facing,
+          height: 0.07 * cam.scale,
+        ),
       );
     }
-    canvas.drawCircle(
-      cam.project(hub),
-      0.06 * cam.scale,
-      Paint()..color = BrandColors.lime,
+    canvas
+      ..drawPath(
+        slots,
+        Paint()..color = const Color(0xFF2B313C).withValues(alpha: detail),
+      )
+      ..drawPath(
+        nuts,
+        Paint()..color = const Color(0xFFE6EAF0).withValues(alpha: detail),
+      );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: cam.project(hub),
+        width: 0.12 * cam.scale * facing,
+        height: 0.12 * cam.scale,
+      ),
+      Paint()..color = BrandColors.lime.withValues(alpha: detail),
     );
   }
 }
@@ -2509,6 +3291,26 @@ abstract final class _Text {
       fontSize: 22,
       fontWeight: FontWeight.w800,
       letterSpacing: 6,
+      color: Colors.white,
+    ),
+  );
+
+  /// Width of the bed decal (emblem + lettering) at its 0.74 scale.
+  static final bedDecalWidth =
+      0.74 *
+      [
+        148.0,
+        160 + express.width,
+        164 + wasteSolutions.width,
+        36 + tagline.width,
+      ].reduce(math.max);
+
+  static final disposal = _tp(
+    'DISPOSAL SITE',
+    const TextStyle(
+      fontSize: 34,
+      fontWeight: FontWeight.w900,
+      letterSpacing: 3,
       color: Colors.white,
     ),
   );

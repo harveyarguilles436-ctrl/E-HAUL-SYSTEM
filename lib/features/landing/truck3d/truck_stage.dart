@@ -118,7 +118,14 @@ class _TruckShowcaseState extends State<TruckShowcase> {
             ? ('DISPOSED · PROCESSED', true)
             : dump > 0
             ? ('TIPPING LOAD · ${pct(dump)}', true)
-            : load >= 1 && route < 1
+            : load >= 1 && layout.turn > 0.5
+            ? (
+                TruckSceneLayout.reversing(p) > 0
+                    ? 'REVERSING · TO PIT'
+                    : 'ARRIVING · DISPOSAL SITE',
+                true,
+              )
+            : load >= 1 && route <= 1
             ? ('HAULING · TO FACILITY', true)
             : load > 0
             ? ('LOADING WASTE · ${pct(load)}', true)

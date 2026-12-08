@@ -34,6 +34,7 @@ class Camera3D {
     this.yaw = 0.42,
     this.pitch = 0.2,
     this.focal = 34,
+    this.mirror = false,
   }) : _cy = math.cos(yaw),
        _sy = math.sin(yaw),
        _cp = math.cos(pitch),
@@ -44,6 +45,11 @@ class Camera3D {
   final double focal;
   final double scale;
   final Offset origin;
+
+  /// Mirrors the picture left-right. For a truck that is symmetric across
+  /// its length this is exactly the view from the other side (yaw π - yaw),
+  /// so the camera can swing all the way round without a second model.
+  final bool mirror;
 
   final double _cy, _sy, _cp, _sp;
 
@@ -59,7 +65,7 @@ class Camera3D {
     final y2 = p.y * _cp - z1 * _sp;
     final z2 = p.y * _sp + z1 * _cp;
     final k = focal / (focal - z2);
-    return origin + Offset(x1 * k * scale, -y2 * k * scale);
+    return origin + Offset((mirror ? -x1 : x1) * k * scale, -y2 * k * scale);
   }
 
   /// Whether a face with outward normal [n] faces the camera.

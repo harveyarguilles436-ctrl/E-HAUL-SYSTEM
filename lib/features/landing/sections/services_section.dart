@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -5,13 +7,20 @@ import '../../../core/theme/brand_colors.dart';
 import '../../../core/widgets/interactive.dart';
 import '../../../core/widgets/hover_builder.dart';
 import '../../../core/widgets/pill_button.dart';
+import '../../../core/widgets/scroll_progress_builder.dart';
 import '../../../core/widgets/section_label.dart';
 import '../data/landing_content.dart';
 
-/// Numbered services accordion. Tapping a row expands a dark rounded panel.
+/// Numbered services accordion. The section pins while the page scrolls and
+/// the scroll opens the rows one by one; tapping a row still toggles it.
 class ServicesSection extends StatefulWidget {
-  const ServicesSection({super.key, required this.onAction});
+  const ServicesSection({
+    super.key,
+    required this.scrollController,
+    required this.onAction,
+  });
 
+  final ScrollController scrollController;
   final ValueChanged<LandingAction> onAction;
 
   @override
@@ -21,6 +30,22 @@ class ServicesSection extends StatefulWidget {
 class _ServicesSectionState extends State<ServicesSection> {
   int? _open = 0;
 
+  /// Row the scroll last opened; a tap overrides it until the scroll
+  /// reaches another row.
+  int _auto = 0;
+  final _contentKey = GlobalKey();
+  final _listKey = GlobalKey();
+
+  /// Where the list starts inside the section (header sits above it on
+  /// narrow layouts).
+  double _listTop(double fallback) {
+    final list = _listKey.currentContext?.findRenderObject() as RenderBox?;
+    final content =
+        _contentKey.currentContext?.findRenderObject() as RenderBox?;
+    if (list == null || content == null || !list.attached) return fallback;
+    return list.localToGlobal(Offset.zero, ancestor: content).dy;
+  }
+
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width;
@@ -28,71 +53,113 @@ class _ServicesSectionState extends State<ServicesSection> {
     final mobile = Breakpoints.isMobile(w);
     final services = LandingContent.services;
 
-    final header = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SectionLabel(index: '04', label: 'SERVICES'),
-        const SizedBox(height: 24),
-        Text.rich(
-          TextSpan(
-            style: AppText.display(mobile ? 44 : 72),
-            children: const [
-              TextSpan(text: 'WHAT WE\n'),
-              TextSpan(
-                text: 'HAUL.',
-                style: TextStyle(color: BrandColors.leaf),
+    final padTop = mobile ? 80.0 : 130.0;
+    final vh = MediaQuery.sizeOf(context).height;
+    final perItem = math.max(240.0, vh * 0.4);
+    final extra = services.length * perItem;
+
+    Widget buildContent() {
+      final header = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionLabel(index: '04', label: 'SERVICES'),
+          const SizedBox(height: 24),
+          Text.rich(
+            TextSpan(
+              style: AppText.display(mobile ? 44 : 72),
+              children: const [
+                TextSpan(text: 'WHAT WE\n'),
+                TextSpan(
+                  text: 'HAUL.',
+                  style: TextStyle(color: BrandColors.leaf),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Reliable collection and transport for businesses that need waste '
+            'handled properly — every time.',
+            style: AppText.body(),
+          ),
+        ],
+      );
+
+      final list = Column(
+        key: _listKey,
+        children: [
+          Divider(height: 1, color: BrandColors.ink.withValues(alpha: 0.12)),
+          for (final (i, s) in services.indexed)
+            Reveal(
+              delay: 0.04 * i,
+              offset: 32,
+              child: _ServiceTile(
+                index: i,
+                item: s,
+                open: _open == i,
+                mobile: mobile,
+                onToggle: () => setState(() => _open = _open == i ? null : i),
+                onAction: widget.onAction,
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          'Reliable collection and transport for businesses that need waste '
-          'handled properly — every time.',
-          style: AppText.body(),
-        ),
-      ],
-    );
-
-    final list = Column(
-      children: [
-        Divider(height: 1, color: BrandColors.ink.withValues(alpha: 0.12)),
-        for (final (i, s) in services.indexed)
-          Reveal(
-            delay: 0.04 * i,
-            offset: 32,
-            child: _ServiceTile(
-              index: i,
-              item: s,
-              open: _open == i,
-              mobile: mobile,
-              onToggle: () => setState(() => _open = _open == i ? null : i),
-              onAction: widget.onAction,
             ),
-          ),
-      ],
-    );
+        ],
+      );
 
-    return Container(
+      return Container(
+        key: _contentKey,
+        color: BrandColors.offWhite,
+        padding: EdgeInsets.fromLTRB(
+          g,
+          mobile ? 80 : 130,
+          g,
+          mobile ? 80 : 140,
+        ),
+        child: mobile || w < 1000
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Reveal(child: header),
+                  const SizedBox(height: 48),
+                  list,
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 4, child: Reveal(child: header)),
+                  const SizedBox(width: 64),
+                  Expanded(flex: 7, child: list),
+                ],
+              ),
+      );
+    }
+
+    var content = buildContent();
+
+    return ColoredBox(
       color: BrandColors.offWhite,
-      padding: EdgeInsets.fromLTRB(g, mobile ? 80 : 130, g, mobile ? 80 : 140),
-      child: mobile || w < 1000
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Reveal(child: header),
-                const SizedBox(height: 48),
-                list,
-              ],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 4, child: Reveal(child: header)),
-                const SizedBox(width: 64),
-                Expanded(flex: 7, child: list),
-              ],
+      child: ScrollProgressBuilder(
+        controller: widget.scrollController,
+        builder: (context, s) {
+          // Pin once the list reaches the top of the screen (under the
+          // nav), then every [perItem] of scroll opens the next row.
+          final raw = 100 - _listTop(padTop) - s.top;
+          final pinned = raw.clamp(0.0, extra);
+          final k = (pinned / perItem).floor().clamp(0, services.length - 1);
+          if (k != _auto) {
+            _auto = k;
+            _open = k;
+            content = buildContent();
+          }
+          return Padding(
+            padding: EdgeInsets.only(bottom: extra),
+            child: Transform.translate(
+              offset: Offset(0, pinned),
+              child: content,
             ),
+          );
+        },
+      ),
     );
   }
 }

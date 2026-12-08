@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../../core/theme/brand_colors.dart';
+import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/interactive.dart';
 import '../auth/login_page.dart';
 import 'data/landing_content.dart';
@@ -31,6 +32,10 @@ class _LandingShellState extends State<LandingShell>
     duration: const Duration(milliseconds: 1300),
   );
   final ValueNotifier<bool> _introDone = ValueNotifier(false);
+
+  /// While non-null, the hero entrance is held at this value so its states
+  /// pre-render behind the closed curtain (see [_warmUpThenOpen]).
+  final ValueNotifier<double?> _warming = ValueNotifier(0.3);
   bool _curtainGone = false;
 
   @override
@@ -39,15 +44,33 @@ class _LandingShellState extends State<LandingShell>
     _open.addListener(() {
       if (!_introDone.value && _open.value >= 0.35) _introDone.value = true;
     });
-    // Start the opening once the first (heaviest) frame — building every
-    // section, decoding the logo, compiling shaders — is on screen, so the
-    // curtain's first frames are not eaten by that work. Same timing and
-    // easing from there on.
-    WidgetsBinding.instance.endOfFrame.then((_) {
+    _warmUpThenOpen();
+  }
+
+  /// Everything the opening reveals is drawn for the first time somewhere
+  /// in it: the hero headline and buttons start fully transparent, so
+  /// Flutter skips them until they fade in, and their first draw (text
+  /// layout, glyph rasterising, GPU shader compiles) used to land mid-
+  /// curtain as a long frame — the curtain visibly stopped. Instead, while
+  /// the dark curtain still covers the whole screen, render the finished
+  /// intro state for a few frames, reset it, and only then open. The
+  /// curtain's timing and easing are unchanged; it just starts once the
+  /// page is ready.
+  Future<void> _warmUpThenOpen() async {
+    final binding = WidgetsBinding.instance;
+    await BrandLogoImage.load();
+    // Mid-fade states draw through offscreen layers (a different, costlier
+    // path than fully opaque), so warm a few points of the entrance, then
+    // its end state, then reset it to the start.
+    for (final v in const [0.3, 0.6, 0.85, 1.0, 1.0, null, null]) {
       if (!mounted) return;
-      _open.forward().whenComplete(() {
-        if (mounted) setState(() => _curtainGone = true);
-      });
+      _warming.value = v;
+      binding.scheduleFrame();
+      await binding.endOfFrame;
+    }
+    if (!mounted) return;
+    _open.forward().whenComplete(() {
+      if (mounted) setState(() => _curtainGone = true);
     });
   }
 
@@ -62,6 +85,7 @@ class _LandingShellState extends State<LandingShell>
   void dispose() {
     _open.dispose();
     _introDone.dispose();
+    _warming.dispose();
     super.dispose();
   }
 
@@ -75,7 +99,9 @@ class _LandingShellState extends State<LandingShell>
             final t = _fadeIn;
             return Transform.scale(scale: 1.04 - 0.04 * t, child: child);
           },
-          child: RepaintBoundary(child: LandingPage(introDone: _introDone)),
+          child: RepaintBoundary(
+            child: LandingPage(introDone: _introDone, warming: _warming),
+          ),
         ),
         // The page fades in from the white page background. Drawing that
         // as a white veil on top gives exactly the same pixels as
@@ -141,9 +167,16 @@ class _Curtain extends StatelessWidget {
 
 /// The scrolling landing page with all editorial sections.
 class LandingPage extends StatefulWidget {
-  const LandingPage({super.key, required this.introDone});
+  const LandingPage({
+    super.key,
+    required this.introDone,
+    this.warming = const _NotWarming(),
+  });
 
   final ValueListenable<bool> introDone;
+
+  /// Hero entrance value to pre-render behind the curtain (null = none).
+  final ValueListenable<double?> warming;
 
   @override
   State<LandingPage> createState() => _LandingPageState();
@@ -300,6 +333,7 @@ class _LandingPageState extends State<LandingPage> {
                           child: HeroSection(
                             scrollController: _scroll,
                             introDone: widget.introDone,
+                            warming: widget.warming,
                             onAction: _handleAction,
                           ),
                         ),
@@ -325,6 +359,7 @@ class _LandingPageState extends State<LandingPage> {
                         key: _keys[LandingSection.modules],
                         child: RepaintBoundary(
                           child: ModulesCarouselSection(
+                            scrollController: _scroll,
                             onAction: _handleAction,
                           ),
                         ),
@@ -332,7 +367,10 @@ class _LandingPageState extends State<LandingPage> {
                       KeyedSubtree(
                         key: _keys[LandingSection.services],
                         child: RepaintBoundary(
-                          child: ServicesSection(onAction: _handleAction),
+                          child: ServicesSection(
+                            scrollController: _scroll,
+                            onAction: _handleAction,
+                          ),
                         ),
                       ),
                       RepaintBoundary(
@@ -473,4 +511,18 @@ class _BackToTopButton extends StatelessWidget {
       },
     );
   }
+}
+
+/// A [ValueListenable] that is always null (no warm-up phase).
+class _NotWarming implements ValueListenable<double?> {
+  const _NotWarming();
+
+  @override
+  double? get value => null;
+
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/brand_colors.dart';
 import '../../../core/widgets/interactive.dart';
 import '../../../core/widgets/hover_builder.dart';
+import '../../../core/widgets/scroll_progress_builder.dart';
 import '../../../core/widgets/section_label.dart';
 import '../data/landing_content.dart';
 
@@ -22,11 +24,17 @@ class DragEverywhereScrollBehavior extends MaterialScrollBehavior {
   };
 }
 
-/// "SYSTEM MODULES" — a swipeable carousel whose cards tilt in 3D
-/// perspective based on their distance from the centre.
+/// "SYSTEM MODULES" — a carousel whose cards tilt in 3D perspective based
+/// on their distance from the centre. It pins while the page scrolls and
+/// the scroll slides the cards past; drags, arrows and dots scroll too.
 class ModulesCarouselSection extends StatefulWidget {
-  const ModulesCarouselSection({super.key, required this.onAction});
+  const ModulesCarouselSection({
+    super.key,
+    required this.scrollController,
+    required this.onAction,
+  });
 
+  final ScrollController scrollController;
   final ValueChanged<LandingAction> onAction;
 
   @override
@@ -34,15 +42,72 @@ class ModulesCarouselSection extends StatefulWidget {
 }
 
 class _ModulesCarouselSectionState extends State<ModulesCarouselSection> {
-  PageController? _controller;
-  double _fraction = 0;
-
   static const _modules = LandingContent.modules;
 
+  /// Latest scroll state of the pinned pager, kept for the arrows, dots
+  /// and drags (which all move the page scroll, so scrolling stays in sync).
+  double _raw = 0;
+  double _perCard = 1;
+  double _itemW = 1;
+  double _page = 0;
+
+  ScrollController get _scroll => widget.scrollController;
+
+  /// Page scroll needed (relative to the pin start) to centre card [k].
+  double _pinnedFor(int k) => (k + 0.5) * _perCard;
+
+  /// Scroll → page: each card rests centred for a while, then glides to
+  /// the next one.
+  static double _pageFor(double pinned, double perCard, int n) {
+    final u = pinned / perCard - 0.5;
+    final k = u.floorToDouble();
+    final f = ((u - k - 0.2) / 0.6).clamp(0.0, 1.0);
+    final eased = f * f * (3 - 2 * f);
+    return (k + eased).clamp(0.0, n - 1.0);
+  }
+
+  void _goTo(int k) {
+    if (!_scroll.hasClients) return;
+    final target = k.clamp(0, _modules.length - 1);
+    final pos = _scroll.position;
+    _scroll.animateTo(
+      (pos.pixels + _pinnedFor(target) - _raw).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      ),
+      duration: const Duration(milliseconds: 700),
+      curve: Curves.easeInOutCubic,
+    );
+  }
+
+  void _go(int delta) => _goTo(_page.round() + delta);
+
+  void _dragBy(double dx) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    _scroll.jumpTo(
+      (pos.pixels - dx * _perCard / _itemW).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      ),
+    );
+  }
+
+  void _dragEnd(double velocity) {
+    final k = velocity < -300
+        ? _page.ceil()
+        : velocity > 300
+        ? _page.floor()
+        : _page.round();
+    _goTo(k);
+  }
+
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final w = MediaQuery.sizeOf(context).width;
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final w = size.width;
+    final g = Breakpoints.gutter(w);
+    final mobile = Breakpoints.isMobile(w);
     final fraction = w >= 1300
         ? 0.3
         : w >= 1000
@@ -50,42 +115,34 @@ class _ModulesCarouselSectionState extends State<ModulesCarouselSection> {
         : w >= 720
         ? 0.5
         : 0.8;
-    if (fraction != _fraction) {
-      final page = _controller?.hasClients == true
-          ? (_controller!.page ?? 1).round()
-          : 1;
-      _controller?.dispose();
-      _controller = PageController(
-        viewportFraction: fraction,
-        initialPage: page,
-      );
-      _fraction = fraction;
-    }
-  }
+    final pagerH = mobile ? 500.0 : 520.0;
+    const dotsGap = 36.0;
+    final blockH = pagerH + dotsGap + 6;
+    _perCard = math.max(220.0, size.height * 0.32);
+    final extra = _modules.length * _perCard;
 
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  void _go(int delta) {
-    final c = _controller!;
-    final current = (c.page ?? c.initialPage.toDouble()).round();
-    final target = (current + delta).clamp(0, _modules.length - 1);
-    c.animateToPage(
-      target,
-      duration: const Duration(milliseconds: 600),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final w = MediaQuery.sizeOf(context).width;
-    final g = Breakpoints.gutter(w);
-    final mobile = Breakpoints.isMobile(w);
-    final controller = _controller!;
+    // Built once per layout change, reused on every scroll frame.
+    final cards = [
+      for (var i = 0; i < _modules.length; i++)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: TiltOnHover(
+            maxTilt: 0.08,
+            borderRadius: 30,
+            child: _ModuleCard(
+              module: _modules[i],
+              index: i,
+              onTap: () {
+                if (_page.round() != i) {
+                  _goTo(i);
+                } else {
+                  widget.onAction(_modules[i].action);
+                }
+              },
+            ),
+          ),
+        ),
+    ];
 
     return Container(
       color: BrandColors.white,
@@ -122,7 +179,7 @@ class _ModulesCarouselSectionState extends State<ModulesCarouselSection> {
                         child: Text(
                           'A preview of the E-HAUL-SYSTEM modules rolling out '
                           'for admins, operations, finance, drivers and '
-                          'clients. Swipe, drag or use the arrows.',
+                          'clients. Scroll, drag or use the arrows.',
                           style: AppText.body(),
                         ),
                       ),
@@ -145,108 +202,115 @@ class _ModulesCarouselSectionState extends State<ModulesCarouselSection> {
             ),
           ),
           SizedBox(height: mobile ? 40 : 64),
-          SizedBox(
-            height: mobile ? 500 : 520,
-            child: ScrollConfiguration(
-              behavior: const DragEverywhereScrollBehavior(),
-              child: PageView.builder(
-                controller: controller,
-                itemCount: _modules.length,
-                padEnds: true,
-                clipBehavior: Clip.none,
-                itemBuilder: (context, i) => AnimatedBuilder(
-                  animation: controller,
-                  builder: (context, child) {
-                    final page =
-                        controller.hasClients &&
-                            controller.position.haveDimensions
-                        ? controller.page ?? controller.initialPage.toDouble()
-                        : controller.initialPage.toDouble();
-                    final d = (i - page).clamp(-2.0, 2.0);
-                    final a = d.abs().clamp(0.0, 1.0);
-                    return Opacity(
-                      opacity: (1 - d.abs() * 0.28).clamp(0.25, 1.0),
-                      child: Transform(
-                        alignment: d > 0
-                            ? Alignment.centerLeft
-                            : Alignment.centerRight,
-                        transform: Matrix4.identity()
-                          ..setEntry(3, 2, 0.0013)
-                          ..rotateY(-d * 0.42)
-                          ..rotateZ(d * 0.015),
-                        child: Transform.scale(
-                          scale: 1 - a * 0.1,
-                          child: child,
-                        ),
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: TiltOnHover(
-                      maxTilt: 0.08,
-                      borderRadius: 30,
-                      child: _ModuleCard(
-                        module: _modules[i],
-                        index: i,
-                        onTap: () {
-                          final current = (controller.page ?? 0).round();
-                          if (current != i) {
-                            controller.animateToPage(
-                              i,
-                              duration: const Duration(milliseconds: 600),
-                              curve: Curves.easeOutCubic,
-                            );
-                          } else {
-                            widget.onAction(_modules[i].action);
-                          }
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 36),
-          Center(
-            child: AnimatedBuilder(
-              animation: controller,
-              builder: (context, _) {
-                final page =
-                    controller.hasClients && controller.position.haveDimensions
-                    ? controller.page ?? 1
-                    : controller.initialPage.toDouble();
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < _modules.length; i++)
-                      GestureDetector(
-                        onTap: () => controller.animateToPage(
-                          i,
-                          duration: const Duration(milliseconds: 600),
-                          curve: Curves.easeOutCubic,
-                        ),
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 4),
-                          height: 6,
-                          width:
-                              6 + 22 * (1 - (i - page).abs()).clamp(0.0, 1.0),
-                          decoration: BoxDecoration(
-                            color: Color.lerp(
-                              BrandColors.ink.withValues(alpha: 0.15),
-                              i.isEven ? BrandColors.leaf : BrandColors.royal,
-                              (1 - (i - page).abs()).clamp(0.0, 1.0),
+          // The pager pins in the middle of the screen while the page
+          // scrolls, and the scroll slides the cards past.
+          ScrollProgressBuilder(
+            controller: _scroll,
+            builder: (context, s) {
+              final pinTop = math.max(90.0, (s.viewport - blockH) / 2 + 20);
+              _raw = pinTop - s.top;
+              final pinned = _raw.clamp(0.0, extra);
+              final page = _pageFor(pinned, _perCard, _modules.length);
+              _page = page;
+              return Padding(
+                padding: EdgeInsets.only(bottom: extra),
+                child: Transform.translate(
+                  offset: Offset(0, pinned),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: pagerH,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onHorizontalDragUpdate: (d) => _dragBy(d.delta.dx),
+                          onHorizontalDragEnd: (d) =>
+                              _dragEnd(d.velocity.pixelsPerSecond.dx),
+                          child: LayoutBuilder(
+                            builder: (context, c) => _pager(
+                              c.maxWidth,
+                              c.maxWidth * fraction,
+                              page,
+                              cards,
                             ),
-                            borderRadius: BorderRadius.circular(3),
                           ),
                         ),
                       ),
-                  ],
-                );
-              },
-            ),
+                      const SizedBox(height: dotsGap),
+                      _dots(page),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pager(double width, double itemW, double page, List<Widget> cards) {
+    _itemW = itemW;
+    final order = [for (var i = 0; i < cards.length; i++) i]
+      ..sort((a, b) => (b - page).abs().compareTo((a - page).abs()));
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        for (final i in order)
+          if (((i - page).abs() - 0.5) * itemW < width / 2 + itemW)
+            Positioned(
+              key: ValueKey(i),
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: itemW,
+              child: _tilted(i - page, (width - itemW) / 2, itemW, cards[i]),
+            ),
+      ],
+    );
+  }
+
+  /// Same 3D perspective tilt as before, based on the distance from centre.
+  Widget _tilted(double offset, double left, double itemW, Widget child) {
+    final d = offset.clamp(-2.0, 2.0);
+    final a = d.abs().clamp(0.0, 1.0);
+    return Transform.translate(
+      offset: Offset(left + offset * itemW, 0),
+      child: Opacity(
+        opacity: (1 - d.abs() * 0.28).clamp(0.25, 1.0),
+        child: Transform(
+          alignment: d > 0 ? Alignment.centerLeft : Alignment.centerRight,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0013)
+            ..rotateY(-d * 0.42)
+            ..rotateZ(d * 0.015),
+          child: Transform.scale(scale: 1 - a * 0.1, child: child),
+        ),
+      ),
+    );
+  }
+
+  Widget _dots(double page) {
+    return Center(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < _modules.length; i++)
+            GestureDetector(
+              onTap: () => _goTo(i),
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                height: 6,
+                width: 6 + 22 * (1 - (i - page).abs()).clamp(0.0, 1.0),
+                decoration: BoxDecoration(
+                  color: Color.lerp(
+                    BrandColors.ink.withValues(alpha: 0.15),
+                    i.isEven ? BrandColors.leaf : BrandColors.royal,
+                    (1 - (i - page).abs()).clamp(0.0, 1.0),
+                  ),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
         ],
       ),
     );

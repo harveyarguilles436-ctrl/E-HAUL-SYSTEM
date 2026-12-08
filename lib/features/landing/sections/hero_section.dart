@@ -24,11 +24,18 @@ class HeroSection extends StatefulWidget {
     super.key,
     required this.scrollController,
     required this.introDone,
+    this.warming,
     required this.onAction,
   });
 
   final ScrollController scrollController;
   final ValueListenable<bool> introDone;
+
+  /// While non-null, the entrance is held at this value so that state is
+  /// rendered once behind the opening curtain (pre-warming text, layers and
+  /// shaders); when it turns null the entrance resets to its start, ready
+  /// to play.
+  final ValueListenable<double?>? warming;
   final ValueChanged<LandingAction> onAction;
 
   @override
@@ -57,8 +64,15 @@ class _HeroSectionState extends State<HeroSection>
   void initState() {
     super.initState();
     widget.introDone.addListener(_maybePlay);
+    widget.warming?.addListener(_onWarming);
+    _onWarming();
     _maybePlay();
     _ticker.start();
+  }
+
+  void _onWarming() {
+    if (_entrance.isAnimating || widget.introDone.value) return;
+    _entrance.value = widget.warming?.value ?? 0;
   }
 
   void _maybePlay() {
@@ -83,6 +97,7 @@ class _HeroSectionState extends State<HeroSection>
   @override
   void dispose() {
     widget.introDone.removeListener(_maybePlay);
+    widget.warming?.removeListener(_onWarming);
     _ticker.dispose();
     _entrance.dispose();
     _drive.dispose();
@@ -153,6 +168,23 @@ class _HeroSectionState extends State<HeroSection>
     );
   }
 
+  /// The 3D truck stage, built once and reused: the entrance animation
+  /// rebuilds the hero every frame, but only the fade and slide around the
+  /// truck change — reusing the same widget lets Flutter skip rebuilding
+  /// the whole stage (it repaints itself from the drive controller).
+  Widget? _showcase;
+  bool? _showcaseMobile;
+
+  Widget _showcaseFor(bool mobile) {
+    if (_showcase == null || _showcaseMobile != mobile) {
+      _showcaseMobile = mobile;
+      _showcase = RepaintBoundary(
+        child: TruckShowcase(drive: _drive, bottomInset: mobile ? 92 : 22),
+      );
+    }
+    return _showcase!;
+  }
+
   Widget _composition(double w, double h, bool mobile) {
     final g = Breakpoints.gutter(w);
     final fs1 = mobile ? w * 0.15 : math.min(w * 0.108, 230.0);
@@ -186,8 +218,13 @@ class _HeroSectionState extends State<HeroSection>
               animation: _drive,
               builder: (context, child) {
                 final z = Curves.easeInOutCubic.transform(_drive.progress);
+                // Fade fully out over the first stretch of scrolling (as
+                // the truck starts to grow), with a soft ease at both ends.
+                final fade = Curves.easeInOut.transform(
+                  ((_drive.progress - 0.02) / 0.3).clamp(0.0, 1.0),
+                );
                 return Opacity(
-                  opacity: (1 - z * 0.7).clamp(0.0, 1.0),
+                  opacity: 1 - fade,
                   child: Transform.translate(
                     offset: Offset(
                       dir * z * w * 0.18,
@@ -240,10 +277,7 @@ class _HeroSectionState extends State<HeroSection>
             opacity: sceneIn,
             child: Transform.translate(
               offset: Offset(0, 60 * (1 - sceneIn)),
-              child: TruckShowcase(
-                drive: _drive,
-                bottomInset: mobile ? 92 : 22,
-              ),
+              child: _showcaseFor(mobile),
             ),
           ),
         ),
