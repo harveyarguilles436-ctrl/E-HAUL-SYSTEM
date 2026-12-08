@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../theme/brand_colors.dart';
+import 'logo_reveal.dart';
 
 // ╔══════════════════════════════════════════════════════════════════════════╗
 // ║  LOGO SLOT — the official Express Waste "e" emblem.                      ║
@@ -159,43 +160,11 @@ class BrandLogo extends StatelessWidget {
   final double markSize;
 
   @override
-  Widget build(BuildContext context) {
-    final ink = onDark ? BrandColors.white : BrandColors.ink;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        BrandLogoMark(size: markSize),
-        const SizedBox(width: 10),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'EXPRESS',
-              style: TextStyle(
-                fontSize: markSize * 0.46,
-                height: 1,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.5,
-                color: onDark ? BrandColors.lime : BrandColors.leaf,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'WASTE SOLUTIONS, INC.',
-              style: TextStyle(
-                fontSize: markSize * 0.2,
-                height: 1,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.2,
-                color: onDark ? ink : BrandColors.royal,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => LogoReveal(
+    state: LogoRevealState.done,
+    markSize: markSize,
+    onDark: onDark,
+  );
 }
 
 /// Fallback vector approximation of the Express Waste "e" mark: blue leaves on the

@@ -35,6 +35,7 @@ class Camera3D {
     this.pitch = 0.2,
     this.focal = 34,
     this.mirror = false,
+    this.flipZ = false,
   }) : _cy = math.cos(yaw),
        _sy = math.sin(yaw),
        _cp = math.cos(pitch),
@@ -51,17 +52,29 @@ class Camera3D {
   /// so the camera can swing all the way round without a second model.
   final bool mirror;
 
+  /// Reflects the world across the truck's length (z → -z) before
+  /// viewing it. A [flipZ] camera at yaw π - a shows exactly what a
+  /// [mirror] camera at yaw a shows, but its yaw can swing continuously
+  /// from one side to the other — so scenery can orbit with the truck.
+  final bool flipZ;
+
+  /// Whether the picture is a reflection of the world (lettering drawn
+  /// onto surfaces must be flipped back to read left to right).
+  bool get reflects => mirror != flipZ;
+
   final double _cy, _sy, _cp, _sp;
 
   /// Camera-space depth; larger = closer to the viewer.
-  double depth(V3 p) => p.y * _sp + (p.x * _sy + p.z * _cy) * _cp;
+  double depth(V3 p) =>
+      p.y * _sp + (p.x * _sy + (flipZ ? -p.z : p.z) * _cy) * _cp;
 
   /// Perspective factor at [p] (1 at the world origin).
   double perspective(V3 p) => focal / (focal - depth(p));
 
   Offset project(V3 p) {
-    final x1 = p.x * _cy - p.z * _sy;
-    final z1 = p.x * _sy + p.z * _cy;
+    final z = flipZ ? -p.z : p.z;
+    final x1 = p.x * _cy - z * _sy;
+    final z1 = p.x * _sy + z * _cy;
     final y2 = p.y * _cp - z1 * _sp;
     final z2 = p.y * _sp + z1 * _cp;
     final k = focal / (focal - z2);

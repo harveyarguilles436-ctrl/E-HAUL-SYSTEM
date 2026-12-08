@@ -88,33 +88,40 @@ class FooterSection extends StatelessWidget {
           SizedBox(height: mobile ? 56 : 90),
 
           // Oversized type.
-          SizedBox(
-            width: double.infinity,
-            child: FittedBox(
-              fit: BoxFit.fitWidth,
-              alignment: Alignment.centerLeft,
-              child: HoverLetters(
-                text: 'WE TRANSPORT',
-                style: AppText.display(200, color: Colors.white),
+          Reveal(
+            mask: true,
+            child: SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.fitWidth,
+                alignment: Alignment.centerLeft,
+                child: HoverLetters(
+                  text: 'WE TRANSPORT',
+                  style: AppText.display(200, color: Colors.white),
+                ),
               ),
             ),
           ),
-          SizedBox(
-            width: double.infinity,
-            child: FittedBox(
-              fit: BoxFit.fitWidth,
-              alignment: Alignment.centerLeft,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  HoverLetters(
-                    text: 'SOLUTIONS',
-                    style: AppText.display(200, color: BrandColors.lime),
-                    hoverColor: BrandColors.electric,
-                  ),
-                  const SizedBox(width: 30),
-                  const BrandLogoMark(size: 170),
-                ],
+          Reveal(
+            mask: true,
+            delay: 0.12,
+            child: SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.fitWidth,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    HoverLetters(
+                      text: 'SOLUTIONS',
+                      style: AppText.display(200, color: BrandColors.lime),
+                      hoverColor: BrandColors.electric,
+                    ),
+                    const SizedBox(width: 30),
+                    const BrandLogoMark(size: 170),
+                  ],
+                ),
               ),
             ),
           ),

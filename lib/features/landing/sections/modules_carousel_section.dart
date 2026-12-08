@@ -159,18 +159,28 @@ class _ModulesCarouselSectionState extends State<ModulesCarouselSection> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SectionLabel(index: '03', label: 'SYSTEM MODULES'),
+                      const Reveal(
+                        offset: 24,
+                        child: SectionLabel(
+                          index: '03',
+                          label: 'SYSTEM MODULES',
+                        ),
+                      ),
                       const SizedBox(height: 24),
-                      Text.rich(
-                        TextSpan(
-                          style: AppText.display(mobile ? 44 : 84),
-                          children: const [
-                            TextSpan(text: 'ONE PLATFORM.\n'),
-                            TextSpan(
-                              text: 'EVERY HAUL.',
-                              style: TextStyle(color: BrandColors.royal),
-                            ),
-                          ],
+                      Reveal(
+                        mask: true,
+                        delay: 0.08,
+                        child: Text.rich(
+                          TextSpan(
+                            style: AppText.display(mobile ? 44 : 84),
+                            children: const [
+                              TextSpan(text: 'ONE PLATFORM.\n'),
+                              TextSpan(
+                                text: 'EVERY HAUL.',
+                                style: TextStyle(color: BrandColors.royal),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: 20),

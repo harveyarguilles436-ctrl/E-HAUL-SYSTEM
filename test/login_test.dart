@@ -8,6 +8,8 @@ import 'package:e_haul_system/features/auth/widgets/login_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/intro.dart';
+
 DemoAccount _account(String designation) => kDemoAccounts.firstWhere(
   (a) => a.attributes[SubjectAttr.designation] == designation && a.active,
 );
@@ -182,9 +184,8 @@ void main() {
     AuthRepository.instance = DemoAuthRepository(latency: Duration.zero);
 
     await tester.pumpWidget(const EHaulApp());
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 1000));
-    }
+    await finishIntro(tester);
+    await tester.pump(const Duration(milliseconds: 1700));
     await tester.tap(find.text('LOGIN').hitTestable().first);
     // Mid-flight frames.
     for (var i = 0; i < 12; i++) {

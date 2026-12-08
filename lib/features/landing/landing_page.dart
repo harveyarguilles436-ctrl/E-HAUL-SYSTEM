@@ -1,12 +1,15 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/brand_colors.dart';
 import '../../core/widgets/brand_logo.dart';
 import '../../core/widgets/interactive.dart';
+import '../../core/widgets/logo_reveal.dart';
 import '../auth/login_page.dart';
 import 'data/landing_content.dart';
+import 'intro/logo_intro.dart';
 import 'sections/footer_section.dart';
 import 'sections/hero_section.dart';
 import 'sections/modules_carousel_section.dart';
@@ -15,9 +18,12 @@ import 'sections/operations_track_section.dart';
 import 'sections/services_section.dart';
 import 'sections/spotlight_section.dart';
 
-/// Entry point for the public site: a short opening transition, then the
-/// landing page. Two curtains (lime, then ink) wipe upward while the page
-/// eases in underneath; the hero entrance starts as they clear.
+/// Entry point for the public site: the logo reveal, then the landing page.
+///
+/// The emblem draws itself in the centre of a blank canvas, the wordmark
+/// wipes out beside it, then the lockup glides into the nav-bar logo slot
+/// while the page fades up and its pieces stagger in (see
+/// [LogoIntroTimeline]). Press Shift+R to replay it.
 class LandingShell extends StatefulWidget {
   const LandingShell({super.key});
 
@@ -27,41 +33,41 @@ class LandingShell extends StatefulWidget {
 
 class _LandingShellState extends State<LandingShell>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _open = AnimationController(
+  late final AnimationController _intro = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1300),
+    duration: LogoIntroTimeline.duration,
   );
   final ValueNotifier<bool> _introDone = ValueNotifier(false);
+  final ValueNotifier<int> _replays = ValueNotifier(0);
+  final GlobalKey _navLogo = GlobalKey();
 
   /// While non-null, the hero entrance is held at this value so its states
-  /// pre-render behind the closed curtain (see [_warmUpThenOpen]).
+  /// pre-render behind the splash (see [_warmUpThenPlay]).
   final ValueNotifier<double?> _warming = ValueNotifier(0.3);
-  bool _curtainGone = false;
+  bool _overlayGone = false;
 
   @override
   void initState() {
     super.initState();
-    _open.addListener(() {
-      if (!_introDone.value && _open.value >= 0.35) _introDone.value = true;
+    _intro.addListener(() {
+      if (!_introDone.value && LogoIntroTimeline(_intro.value).heroStarted) {
+        _introDone.value = true;
+      }
     });
-    _warmUpThenOpen();
+    _warmUpThenPlay();
   }
 
-  /// Everything the opening reveals is drawn for the first time somewhere
-  /// in it: the hero headline and buttons start fully transparent, so
-  /// Flutter skips them until they fade in, and their first draw (text
-  /// layout, glyph rasterising, GPU shader compiles) used to land mid-
-  /// curtain as a long frame — the curtain visibly stopped. Instead, while
-  /// the dark curtain still covers the whole screen, render the finished
-  /// intro state for a few frames, reset it, and only then open. The
-  /// curtain's timing and easing are unchanged; it just starts once the
-  /// page is ready.
-  Future<void> _warmUpThenOpen() async {
+  /// The hero headline and buttons start fully transparent, so Flutter
+  /// skips them until they fade in, and their first draw (text layout,
+  /// glyph rasterising, shader compiles) would land mid-flight as a long
+  /// frame. While the splash still covers the page, render the finished
+  /// entrance for a few frames, reset it, and only then start the reveal.
+  Future<void> _warmUpThenPlay() async {
     final binding = WidgetsBinding.instance;
-    await BrandLogoImage.load();
-    // Mid-fade states draw through offscreen layers (a different, costlier
-    // path than fully opaque), so warm a few points of the entrance, then
-    // its end state, then reset it to the start.
+    // Never hold the intro hostage to the artwork: the vector strokes draw
+    // first anyway, and the image fades in whenever it is ready.
+    await Future.wait([BrandLogoImage.load(), EmblemParts.load()])
+        .timeout(const Duration(seconds: 2), onTimeout: () => const []);
     for (final v in const [0.3, 0.6, 0.85, 1.0, 1.0, null, null]) {
       if (!mounted) return;
       _warming.value = v;
@@ -69,97 +75,73 @@ class _LandingShellState extends State<LandingShell>
       await binding.endOfFrame;
     }
     if (!mounted) return;
-    _open.forward().whenComplete(() {
-      if (mounted) setState(() => _curtainGone = true);
+    _play();
+  }
+
+  void _play() {
+    _intro.forward(from: 0).whenComplete(() {
+      if (mounted && _intro.isCompleted) setState(() => _overlayGone = true);
     });
   }
 
-  /// What shows through the page while it fades in: the host page's
-  /// default (white) background behind the Flutter view.
-  static const _pageBackdrop = Color(0xFFFFFFFF);
-
-  double get _fadeIn =>
-      const Interval(0.2, 1, curve: Curves.easeOutCubic).transform(_open.value);
+  /// Runs the whole opening again from the top of the page.
+  void _replay() {
+    if (_warming.value != null) return;
+    _introDone.value = false;
+    _replays.value++;
+    setState(() => _overlayGone = false);
+    _play();
+  }
 
   @override
   void dispose() {
-    _open.dispose();
+    _intro.dispose();
     _introDone.dispose();
+    _replays.dispose();
     _warming.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        AnimatedBuilder(
-          animation: _open,
-          builder: (context, child) {
-            final t = _fadeIn;
-            return Transform.scale(scale: 1.04 - 0.04 * t, child: child);
-          },
-          child: RepaintBoundary(
-            child: LandingPage(introDone: _introDone, warming: _warming),
-          ),
+    final width = MediaQuery.sizeOf(context).width;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyR, shift: true): _replay,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Stack(
+          children: [
+            RepaintBoundary(
+              child: LandingPage(
+                introDone: _introDone,
+                warming: _warming,
+                intro: _intro,
+                navLogoKey: _navLogo,
+                replays: _replays,
+              ),
+            ),
+            if (!_overlayGone)
+              Positioned.fill(
+                child: LogoIntroOverlay(
+                  animation: _intro,
+                  targetKey: _navLogo,
+                  markSize: LandingNavBar.markSizeFor(width),
+                ),
+              ),
+            if (kDebugMode)
+              Positioned(
+                left: 16,
+                bottom: 16,
+                child: TextButton.icon(
+                  onPressed: _replay,
+                  icon: const Icon(Icons.replay_rounded, size: 18),
+                  label: const Text('Replay intro'),
+                ),
+              ),
+          ],
         ),
-        // The page fades in from the white page background. Drawing that
-        // as a white veil on top gives exactly the same pixels as
-        // Opacity(t) over white, without rendering the whole page (3D truck
-        // included) into an offscreen layer every frame.
-        if (!_curtainGone)
-          IgnorePointer(
-            child: AnimatedBuilder(
-              animation: _open,
-              builder: (context, _) => _fadeIn >= 1
-                  ? const SizedBox.shrink()
-                  : ColoredBox(
-                      color: _pageBackdrop.withValues(alpha: 1 - _fadeIn),
-                      child: const SizedBox.expand(),
-                    ),
-            ),
-          ),
-        if (!_curtainGone)
-          IgnorePointer(
-            child: AnimatedBuilder(
-              animation: _open,
-              builder: (context, _) {
-                double wipe(double begin, double end) => Interval(
-                  begin,
-                  end,
-                  curve: Curves.easeInOutCubic,
-                ).transform(_open.value);
-                return Stack(
-                  children: [
-                    _Curtain(
-                      color: BrandColors.lime,
-                      progress: wipe(0.12, 0.72),
-                    ),
-                    _Curtain(color: BrandColors.ink, progress: wipe(0, 0.6)),
-                  ],
-                );
-              },
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// Full-screen panel that slides up and out as [progress] goes 0 → 1.
-class _Curtain extends StatelessWidget {
-  const _Curtain({required this.color, required this.progress});
-
-  final Color color;
-  final double progress;
-
-  @override
-  Widget build(BuildContext context) {
-    if (progress >= 1) return const SizedBox.shrink();
-    return Positioned.fill(
-      child: FractionalTranslation(
-        translation: Offset(0, -progress),
-        child: ColoredBox(color: color),
       ),
     );
   }
@@ -171,12 +153,24 @@ class LandingPage extends StatefulWidget {
     super.key,
     required this.introDone,
     this.warming = const _NotWarming(),
+    this.intro = kAlwaysCompleteAnimation,
+    this.navLogoKey,
+    this.replays,
   });
 
   final ValueListenable<bool> introDone;
 
   /// Hero entrance value to pre-render behind the curtain (null = none).
   final ValueListenable<double?> warming;
+
+  /// Opening-intro progress (drives the nav-bar entrance).
+  final Animation<double> intro;
+
+  /// Key for the nav-bar logo, where the opening reveal lands.
+  final GlobalKey? navLogoKey;
+
+  /// Bumped when the intro replays: the page jumps back to the top.
+  final Listenable? replays;
 
   @override
   State<LandingPage> createState() => _LandingPageState();
@@ -196,11 +190,17 @@ class _LandingPageState extends State<LandingPage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    widget.replays?.addListener(_toTop);
+  }
+
+  void _toTop() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   @override
   void dispose() {
     _scroll.removeListener(_onScroll);
+    widget.replays?.removeListener(_toTop);
     _scroll.dispose();
     super.dispose();
   }
@@ -422,6 +422,8 @@ class _LandingPageState extends State<LandingPage> {
                   onNavigate: _scrollTo,
                   onAction: _handleAction,
                   onOpenMenu: () => _scaffoldKey.currentState?.openEndDrawer(),
+                  logoKey: widget.navLogoKey,
+                  intro: widget.intro,
                 ),
               ),
             ),

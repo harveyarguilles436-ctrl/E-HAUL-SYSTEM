@@ -76,6 +76,12 @@ class _HeroSectionState extends State<HeroSection>
   }
 
   void _maybePlay() {
+    // Intro replayed: back to the start of the entrance.
+    if (!widget.introDone.value && widget.warming?.value == null) {
+      _entrance.stop();
+      _entrance.value = 0;
+      return;
+    }
     if (widget.introDone.value &&
         !_entrance.isAnimating &&
         _entrance.value == 0) {

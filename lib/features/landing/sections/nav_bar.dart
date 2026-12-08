@@ -6,6 +6,7 @@ import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/hover_builder.dart';
 import '../../../core/widgets/pill_button.dart';
 import '../data/landing_content.dart';
+import '../intro/logo_intro.dart';
 
 /// Floating minimalist navigation bar.
 class LandingNavBar extends StatelessWidget {
@@ -17,6 +18,8 @@ class LandingNavBar extends StatelessWidget {
     required this.onNavigate,
     required this.onAction,
     required this.onOpenMenu,
+    this.logoKey,
+    this.intro = kAlwaysCompleteAnimation,
   });
 
   final LandingSection active;
@@ -25,6 +28,17 @@ class LandingNavBar extends StatelessWidget {
   final ValueChanged<LandingSection> onNavigate;
   final ValueChanged<LandingAction> onAction;
   final VoidCallback onOpenMenu;
+
+  /// Key on the logo lockup, so the opening reveal can land on it.
+  final GlobalKey? logoKey;
+
+  /// Opening-intro progress (0 → 1): the logo appears once the splash
+  /// lockup has landed on it; links and buttons stagger in before that.
+  final Animation<double> intro;
+
+  /// Nav-bar mark size at [width] (the opening reveal matches it).
+  static double markSizeFor(double width) =>
+      Breakpoints.isMobile(width) ? 34 : 38;
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +91,17 @@ class LandingNavBar extends StatelessWidget {
                   builder: (_, _) => FittedBox(
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
-                    child: BrandLogo(markSize: mobile ? 34 : 38),
+                    child: AnimatedBuilder(
+                      animation: intro,
+                      builder: (context, child) => Opacity(
+                        opacity: intro.value >= 1 ? 1 : 0,
+                        child: child,
+                      ),
+                      child: BrandLogo(
+                        key: logoKey,
+                        markSize: markSizeFor(width),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -86,11 +110,15 @@ class LandingNavBar extends StatelessWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      for (final s in LandingSection.values)
-                        _NavLink(
-                          label: s.label,
-                          active: s == active,
-                          onTap: () => onNavigate(s),
+                      for (final (i, s) in LandingSection.values.indexed)
+                        _Enter(
+                          intro: intro,
+                          index: i,
+                          child: _NavLink(
+                            label: s.label,
+                            active: s == active,
+                            onTap: () => onNavigate(s),
+                          ),
                         ),
                     ],
                   ),
@@ -98,33 +126,79 @@ class LandingNavBar extends StatelessWidget {
               else
                 const Spacer(),
               if (!mobile) ...[
-                PillButton(
-                  label: 'LOGIN',
-                  compact: true,
-                  variant: PillVariant.outlineLight,
-                  onPressed: () => onAction(LandingAction.login),
+                _Enter(
+                  intro: intro,
+                  index: 5,
+                  child: PillButton(
+                    label: 'LOGIN',
+                    compact: true,
+                    variant: PillVariant.outlineLight,
+                    onPressed: () => onAction(LandingAction.login),
+                  ),
                 ),
                 const SizedBox(width: 8),
               ],
-              PillButton(
-                label: 'BOOK HAUL',
-                compact: true,
-                variant: PillVariant.royal,
-                showArrow: !mobile,
-                onPressed: () => onAction(LandingAction.bookHaul),
+              _Enter(
+                intro: intro,
+                index: 6,
+                child: PillButton(
+                  label: 'BOOK HAUL',
+                  compact: true,
+                  variant: PillVariant.royal,
+                  showArrow: !mobile,
+                  onPressed: () => onAction(LandingAction.bookHaul),
+                ),
               ),
               if (compact) ...[
                 const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Menu',
-                  onPressed: onOpenMenu,
-                  icon: const Icon(Icons.menu_rounded, color: BrandColors.ink),
+                _Enter(
+                  intro: intro,
+                  index: 6,
+                  child: IconButton(
+                    tooltip: 'Menu',
+                    onPressed: onOpenMenu,
+                    icon: const Icon(
+                      Icons.menu_rounded,
+                      color: BrandColors.ink,
+                    ),
+                  ),
                 ),
               ],
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Staggered fade + rise of nav item [index] during the opening intro.
+class _Enter extends StatelessWidget {
+  const _Enter({required this.intro, required this.index, required this.child});
+
+  final Animation<double> intro;
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: intro,
+      child: child,
+      builder: (context, child) {
+        final run = LogoIntroTimeline(intro.value).nav;
+        final t = Curves.easeOutCubic.transform(
+          ((run - index * 0.07) / 0.5).clamp(0.0, 1.0),
+        );
+        if (t >= 1) return child!;
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, 14 * (1 - t)),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

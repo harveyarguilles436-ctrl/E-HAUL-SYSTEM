@@ -1,8 +1,10 @@
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../theme/brand_colors.dart';
-import 'scroll_progress_builder.dart';
 
 /// Makes the landing page's [ScrollController] available to descendants
 /// (used by [Reveal] and other scroll-linked effects).
@@ -24,42 +26,139 @@ class LandingScrollScope extends InheritedWidget {
       old.controller != controller;
 }
 
-/// Fades + slides its child in as it scrolls into view, and keeps a gentle
-/// parallax drift while visible.
-class Reveal extends StatelessWidget {
+/// Reveals its child smoothly once it scrolls into view: it rises, fades
+/// up and comes into focus on a long ease-out. With [mask] the child slides
+/// up from behind its own bottom edge instead (for headlines). The reveal
+/// plays on its own clock, so it stays smooth however fast the page is
+/// scrolled, and resets once the child is back below the screen so it
+/// plays again on the next scroll down.
+class Reveal extends StatefulWidget {
   const Reveal({
     super.key,
     required this.child,
     this.offset = 48,
     this.delay = 0,
+    this.mask = false,
   });
 
   final Widget child;
 
-  /// Vertical slide distance in logical pixels.
+  /// Vertical slide distance in logical pixels (ignored with [mask]).
   final double offset;
 
-  /// 0..0.5 — how much later (as a fraction of the viewport) it starts.
+  /// Stagger: 0.1 starts the reveal about 150 ms later.
   final double delay;
+
+  /// Slide up from behind a clip edge instead of fading in place.
+  final bool mask;
+
+  @override
+  State<Reveal> createState() => _RevealState();
+}
+
+class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
+  static const _playMs = 1100;
+
+  late final _delayMs = (widget.delay * 1500).round();
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: _delayMs + _playMs),
+  );
+  late final Animation<double> _t = CurvedAnimation(
+    parent: _c,
+    curve: Interval(
+      _delayMs / (_delayMs + _playMs),
+      1,
+      curve: Curves.easeOutQuart,
+    ),
+  );
+  ScrollController? _scroll;
+  bool _queued = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = LandingScrollScope.maybeOf(context);
+    if (next == _scroll) return;
+    _scroll?.removeListener(_onScroll);
+    _scroll = next;
+    if (next == null) {
+      _c.value = 1;
+      return;
+    }
+    next.addListener(_onScroll);
+    _onScroll();
+  }
+
+  @override
+  void dispose() {
+    _scroll?.removeListener(_onScroll);
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_queued) return;
+    _queued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _queued = false;
+      _measure();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _measure() {
+    if (!mounted) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !box.attached) return;
+    final viewportBox =
+        Scrollable.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
+    final vh = viewportBox?.size.height ?? MediaQuery.sizeOf(context).height;
+    if (top + box.size.height < 0) {
+      // Jumped past it: just show it.
+      if (!_c.isAnimating && _c.value < 1) _c.value = 1;
+    } else if (top < vh * 0.9) {
+      if (_c.status == AnimationStatus.dismissed) _c.forward();
+    } else if (top > vh + 40 && _c.value > 0) {
+      // Back below the screen: ready to play again.
+      _c.value = 0;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final controller = LandingScrollScope.maybeOf(context);
-    if (controller == null) return child;
-    return ScrollProgressBuilder(
-      controller: controller,
-      builder: (context, s) {
-        final raw =
-            ((s.viewport * (0.95 - delay) - s.top) / (s.viewport * 0.35)).clamp(
-              0.0,
-              1.0,
-            );
-        final t = Curves.easeOutCubic.transform(raw);
+    final child = RepaintBoundary(child: widget.child);
+    return AnimatedBuilder(
+      animation: _t,
+      child: child,
+      builder: (context, child) {
+        final t = _t.value;
+        if (t >= 1) return child!;
+        final far = 1 - t;
+        final blur = 7 * far;
+        Widget out = child!;
+        if (blur > 0.3) {
+          out = ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+            child: out,
+          );
+        }
+        if (widget.mask) {
+          return ClipRect(
+            child: FractionalTranslation(
+              translation: Offset(0, 0.9 * far),
+              child: Opacity(opacity: t.clamp(0.0, 1.0), child: out),
+            ),
+          );
+        }
         return Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, offset * (1 - t)),
-            child: child,
+          opacity: Curves.easeOut.transform(t.clamp(0.0, 1.0)),
+          child: Transform(
+            alignment: Alignment.bottomCenter,
+            transform: Matrix4.translationValues(0, widget.offset * far, 0)
+              ..scaleByDouble(1 - 0.04 * far, 1 - 0.04 * far, 1, 1),
+            child: out,
           ),
         );
       },

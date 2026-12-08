@@ -62,25 +62,36 @@ class _ServicesSectionState extends State<ServicesSection> {
       final header = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SectionLabel(index: '04', label: 'SERVICES'),
+          const Reveal(
+            offset: 24,
+            child: SectionLabel(index: '04', label: 'SERVICES'),
+          ),
           const SizedBox(height: 24),
-          Text.rich(
-            TextSpan(
-              style: AppText.display(mobile ? 44 : 72),
-              children: const [
-                TextSpan(text: 'WHAT WE\n'),
-                TextSpan(
-                  text: 'HAUL.',
-                  style: TextStyle(color: BrandColors.leaf),
-                ),
-              ],
+          Reveal(
+            mask: true,
+            delay: 0.08,
+            child: Text.rich(
+              TextSpan(
+                style: AppText.display(mobile ? 44 : 72),
+                children: const [
+                  TextSpan(text: 'WHAT WE\n'),
+                  TextSpan(
+                    text: 'HAUL.',
+                    style: TextStyle(color: BrandColors.leaf),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 20),
-          Text(
-            'Reliable collection and transport for businesses that need waste '
-            'handled properly — every time.',
-            style: AppText.body(),
+          Reveal(
+            delay: 0.2,
+            offset: 28,
+            child: Text(
+              'Reliable collection and transport for businesses that need '
+              'waste handled properly — every time.',
+              style: AppText.body(),
+            ),
           ),
         ],
       );
@@ -117,16 +128,12 @@ class _ServicesSectionState extends State<ServicesSection> {
         child: mobile || w < 1000
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Reveal(child: header),
-                  const SizedBox(height: 48),
-                  list,
-                ],
+                children: [header, const SizedBox(height: 48), list],
               )
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(flex: 4, child: Reveal(child: header)),
+                  Expanded(flex: 4, child: header),
                   const SizedBox(width: 64),
                   Expanded(flex: 7, child: list),
                 ],

@@ -53,7 +53,7 @@ class _SpotlightSectionState extends State<SpotlightSection>
           // Light intro statement.
           Padding(
             padding: EdgeInsets.fromLTRB(g, mobile ? 72 : 120, g, 56),
-            child: Reveal(child: _Intro(mobile: mobile)),
+            child: _Intro(mobile: mobile),
           ),
           // Expanding card.
           ScrollProgressBuilder(
@@ -161,31 +161,38 @@ class _Intro extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionLabel(index: '01', label: 'ABOUT EXPRESS WASTE'),
+        const Reveal(
+          offset: 24,
+          child: SectionLabel(index: '01', label: 'ABOUT EXPRESS WASTE'),
+        ),
         const SizedBox(height: 28),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: Text.rich(
-            TextSpan(
-              style: base,
-              children: const [
-                TextSpan(text: 'From pickup to disposal, every haul is '),
-                TextSpan(
-                  text: 'dispatched',
-                  style: TextStyle(color: BrandColors.royal),
-                ),
-                TextSpan(text: ', '),
-                TextSpan(
-                  text: 'tracked',
-                  style: TextStyle(color: BrandColors.leaf),
-                ),
-                TextSpan(text: ' and '),
-                TextSpan(
-                  text: 'documented',
-                  style: TextStyle(color: BrandColors.royal),
-                ),
-                TextSpan(text: ' — in one system.'),
-              ],
+        Reveal(
+          delay: 0.1,
+          offset: 56,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1100),
+            child: Text.rich(
+              TextSpan(
+                style: base,
+                children: const [
+                  TextSpan(text: 'From pickup to disposal, every haul is '),
+                  TextSpan(
+                    text: 'dispatched',
+                    style: TextStyle(color: BrandColors.royal),
+                  ),
+                  TextSpan(text: ', '),
+                  TextSpan(
+                    text: 'tracked',
+                    style: TextStyle(color: BrandColors.leaf),
+                  ),
+                  TextSpan(text: ' and '),
+                  TextSpan(
+                    text: 'documented',
+                    style: TextStyle(color: BrandColors.royal),
+                  ),
+                  TextSpan(text: ' — in one system.'),
+                ],
+              ),
             ),
           ),
         ),

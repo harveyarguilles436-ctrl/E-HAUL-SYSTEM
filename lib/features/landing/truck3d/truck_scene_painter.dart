@@ -211,8 +211,8 @@ class TruckSceneLayout {
       return Rect.fromLTRB(minX, minY, maxX, maxY);
     }
 
-    // The truck turns in place; the view itself never swings, so the road
-    // and the site stay put around it. Sized from the un-turned view so the
+    // The truck turns in place while the road and the site orbit with it,
+    // so the whole world swings round as one. Sized from the un-turned view so the
     // truck keeps its size, and centred between the road framing and the
     // (mirrored) site framing.
     final sized = bounds(base.toDouble(), false);
@@ -247,8 +247,17 @@ class TruckSceneLayout {
       e,
       turn: turn,
       site: site,
-      roadCamera: view(base.toDouble(), false),
-      siteCamera: view(base.toDouble(), true),
+      // The road and the site turn with the truck: the road is seen at the
+      // truck's own swing, and the site (laid out for the far-side view) as
+      // its reflection, which lands exactly on that view at the end.
+      roadCamera: view(swung.toDouble(), false),
+      siteCamera: Camera3D(
+        scale: scale,
+        origin: origin,
+        yaw: swung.toDouble(),
+        pitch: pitch.toDouble(),
+        flipZ: true,
+      ),
     );
   }
 
@@ -634,8 +643,8 @@ class TruckScenePainter extends CustomPainter {
         V3(-4.0, 0.01, 1.2),
       ]),
       Paint()
-        ..color = BrandColors.lime.withValues(alpha: 0.12 + 0.12 * drive.speed)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur * 2),
+        ..color = Colors.black.withValues(alpha: 0.28)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur * 0.8),
     );
   }
 
@@ -718,7 +727,7 @@ class TruckScenePainter extends CustomPainter {
           warm.withValues(alpha: 0),
         ]),
     );
-    final lamp = cam.project(const V3(f, 1.3, 0.85));
+    final lamp = cam.project(const V3(f, 1.0, 0.92));
     final c1 = cam.project(const V3(f + 8, 0, 3.2));
     final c2 = cam.project(const V3(f + 8, 0, -0.6));
     canvas.drawPath(
@@ -924,15 +933,26 @@ class _Truck {
 
   TruckDriveController get drive => owner.drive;
 
+  /// Side profile of the cab-over cab (SHACMAN H3000 style): a near-vertical
+  /// front with a tall, slightly raked windscreen and a flat roof.
   static const _cab = [
-    Offset(2.05, 0.75),
-    Offset(4.3, 0.75),
-    Offset(4.38, 1.55),
-    Offset(4.3, 1.95),
-    Offset(4.05, 2.05),
-    Offset(3.6, 3.05),
-    Offset(2.05, 3.05),
+    Offset(2.15, 0.78),
+    Offset(4.40, 0.78),
+    Offset(4.46, 1.95),
+    Offset(4.30, 3.18),
+    Offset(4.12, 3.42),
+    Offset(2.15, 3.42),
   ];
+
+  /// Truck-space x of the cab's front face at height [y].
+  static double _frontAt(double y) => y <= 1.95
+      ? 4.40 + (y - 0.78) / 1.17 * 0.06
+      : 4.46 - (y - 1.95) / 1.23 * 0.16;
+
+  /// Point on the cab's front face (slightly proud of it).
+  V3 _front(double y, double z, [double out = 0.004]) =>
+      _b(_frontAt(y) + out, y, z);
+
   static const _wheels = [-3.0, -1.78, 3.25];
   static const _r = TruckSceneLayout.wheelRadius;
 
@@ -1003,14 +1023,10 @@ class _Truck {
     // Far-side twins of the near-side fittings: the truck is symmetric,
     // so it looks the same however far it turns.
     _sideMirror(far: true);
-    _fuelTank(far: true);
+    _chassisKit(far: true);
     _rearLights();
     _hydraulicRam();
     _dumpBed();
-    // Twin stacks stand behind the cab: in front of the bed, hidden by the
-    // cab when seen head-on.
-    _exhaust(-1.05);
-    _exhaust(1.05);
     // Rear axles go before the cab: seen head-on (mid-turn) the cab hides
     // them; from the side they never overlap it.
     for (final x in _wheels.take(2)) {
@@ -1123,7 +1139,7 @@ class _Truck {
     );
     canvas.save();
     canvas.transform(m);
-    if (cam.mirror && width != null) {
+    if (cam.reflects && width != null) {
       // Seen from the other side: lettering still reads left to right.
       canvas.translate(width, 0);
       canvas.scale(-1, 1);
@@ -1167,7 +1183,8 @@ class _Truck {
   void _dumpBed() {
     const r = _bedRear, f = _bedFront, fl = _bedFloor, tp = _bedTop;
     const hz = _bedHalf, t = 0.09;
-    Paint inner(V3 n) => _flat(const Color(0xFF3A4350), n);
+    const ch = 0.34; // U-profile: the lower edge curves in under the body
+    Paint inner(V3 n) => _flat(const Color(0xFF30353C), n);
 
     // Interior: far wall, floor, headboard, far top rail.
     _face(
@@ -1188,7 +1205,7 @@ class _Truck {
         _bed(r, fl + 0.04, hz),
       ],
       _rotN(0, 1, 0),
-      (n) => _flat(const Color(0xFF2C333E), n),
+      (n) => _flat(const Color(0xFF262A30), n),
     );
     _face(
       [
@@ -1208,17 +1225,29 @@ class _Truck {
         _bed(r, tp, -hz + t),
       ],
       _rotN(0, 1, 0),
-      (n) => _flat(const Color(0xFF9BE15A), n),
+      (n) => _flat(const Color(0xFF6B727C), n),
     );
 
     _tailgate();
     _bedLoad();
 
-    // Near wall (outer skin with the livery).
+    // Curved lower edge of the U-body, turning in under the floor.
+    _face(
+      [
+        _bed(r, fl, hz - ch),
+        _bed(f, fl, hz - ch),
+        _bed(f, fl + ch, hz),
+        _bed(r, fl + ch, hz),
+      ],
+      _rotN(0, -0.7071, 0.7071),
+      (n) => _flat(const Color(0xFF2E3238), n),
+    );
+
+    // Near wall (outer skin): dark metallic grey steel.
     final near = _prism(
       const [
-        Offset(r, fl),
-        Offset(f, fl),
+        Offset(r, fl + ch),
+        Offset(f, fl + ch),
         Offset(f, _headTop),
         Offset(f - 0.32, _headTop),
         Offset(f - 0.42, tp),
@@ -1234,54 +1263,92 @@ class _Truck {
               rect.topCenter,
               rect.bottomCenter,
               const [
-                Color(0xFFB4F27A),
-                BrandColors.lime,
-                Color(0xFF4FAE24),
-                BrandColors.leaf,
+                Color(0xFF7A818B),
+                Color(0xFF545B64),
+                Color(0xFF41474F),
+                Color(0xFF2F343A),
               ],
-              const [0, 0.3, 0.75, 1],
+              const [0, 0.22, 0.7, 1],
             );
         }
-        return _metal(const Color(0xFF9BE15A), n, rect);
+        return _metal(const Color(0xFF5C636D), n, rect, sheen: 0.3);
       },
       turn: (n) => _rotN(n.x, n.y, n.z),
     );
 
     canvas.save();
     canvas.clipPath(near);
-    // Royal-blue stripe + white pinstripe along the bottom.
+    // Heavy top rail.
     canvas.drawPath(
       cam.polygon([
-        _bed(r - 0.1, fl, hz + 0.002),
-        _bed(f + 0.1, fl, hz + 0.002),
-        _bed(f + 0.1, fl + 0.24, hz + 0.002),
-        _bed(r - 0.1, fl + 0.24, hz + 0.002),
+        _bed(r - 0.1, tp - 0.2, hz + 0.002),
+        _bed(f + 0.1, tp - 0.2, hz + 0.002),
+        _bed(f + 0.1, tp + 0.1, hz + 0.002),
+        _bed(r - 0.1, tp + 0.1, hz + 0.002),
       ]),
       Paint()
         ..shader = ui.Gradient.linear(
-          cam.project(_bed(0, fl + 0.24, hz)),
-          cam.project(_bed(0, fl, hz)),
-          [BrandColors.electric, BrandColors.royal],
+          cam.project(_bed(0, tp, hz)),
+          cam.project(_bed(0, tp - 0.2, hz)),
+          const [Color(0xFF8D949E), Color(0xFF4A5058)],
         ),
     );
-    canvas.drawPath(
-      cam.polygon([
-        _bed(r - 0.1, fl + 0.28, hz + 0.002),
-        _bed(f + 0.1, fl + 0.28, hz + 0.002),
-        _bed(f + 0.1, fl + 0.32, hz + 0.002),
-        _bed(r - 0.1, fl + 0.32, hz + 0.002),
-      ]),
-      Paint()..color = Colors.white.withValues(alpha: 0.85),
-    );
-    // Vertical stiffener ribs.
-    final rib = Paint()
-      ..color = Colors.black.withValues(alpha: 0.16)
-      ..strokeWidth = 1.4;
-    for (var x = -0.45; x < f - 0.2; x += 0.42) {
-      canvas.drawLine(
-        cam.project(_bed(x, fl + 0.36, hz + 0.003)),
-        cam.project(_bed(x, tp - 0.06, hz + 0.003)),
-        rib,
+    // Raised side panel: highlight on its top and front edges, shadow on
+    // its lower and rear edges.
+    const px0 = -3.55, px1 = 0.95, py0 = fl + ch + 0.22, py1 = tp - 0.34;
+    final lit = Paint()
+      ..color = Colors.white.withValues(alpha: 0.16)
+      ..strokeWidth = 1.6;
+    final dim = Paint()
+      ..color = Colors.black.withValues(alpha: 0.32)
+      ..strokeWidth = 1.8;
+    V3 sp(double x, double y) => _bed(x, y, hz + 0.003);
+    Offset pr(double x, double y) => cam.project(sp(x, y));
+    canvas
+      ..drawLine(pr(px0, py1), pr(px1, py1), lit)
+      ..drawLine(pr(px1, py1), pr(px1, py0), lit)
+      ..drawLine(pr(px0, py0), pr(px1, py0), dim)
+      ..drawLine(pr(px0, py0), pr(px0, py1), dim);
+    // Vertical stiffener posts at the rear and in front of the panel.
+    for (final x in const [-4.1, 1.35]) {
+      canvas.drawPath(
+        cam.polygon([
+          sp(x, fl + ch),
+          sp(x + 0.16, fl + ch),
+          sp(x + 0.16, tp - 0.2),
+          sp(x, tp - 0.2),
+        ]),
+        Paint()
+          ..shader = ui.Gradient.linear(
+            pr(x, fl + 1),
+            pr(x + 0.16, fl + 1),
+            const [Color(0xFF6E757F), Color(0xFF363B42)],
+          ),
+      );
+    }
+    // Access ladder at the front of the body.
+    final rung = Paint()
+      ..color = const Color(0xFF9AA2AD)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    for (final x in const [0.98, 1.28]) {
+      canvas.drawLine(pr(x, fl + ch + 0.05), pr(x, tp - 0.24), rung);
+    }
+    for (var y = fl + ch + 0.2; y < tp - 0.25; y += 0.26) {
+      canvas.drawLine(pr(0.98, y), pr(1.28, y), rung);
+    }
+    // Red / white reflective tape along the bottom of the body.
+    for (var x = r; x < f; x += 0.3) {
+      final red = ((x - r) / 0.3).round().isEven;
+      canvas.drawPath(
+        cam.polygon([
+          sp(x, fl + ch + 0.06),
+          sp(math.min(f, x + 0.3), fl + ch + 0.06),
+          sp(math.min(f, x + 0.3), fl + ch + 0.15),
+          sp(x, fl + ch + 0.15),
+        ]),
+        Paint()
+          ..color = red ? const Color(0xFFD7262E) : const Color(0xFFF2F2F2),
       );
     }
     // Specular sweep.
@@ -1293,12 +1360,12 @@ class _Truck {
         _bed(-2.8, fl, hz + 0.003),
       ]),
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.1)
+        ..color = Colors.white.withValues(alpha: 0.07)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.2 * cam.scale),
     );
-    // Decals: emblem + lettering on the side plane.
-    _withPlane(_bed, -4.05, tp - 0.1, hz + 0.004, () {
-      canvas.scale(0.74);
+    // Company decal on the raised panel.
+    _withPlane(_bed, -3.3, py1 - 0.08, hz + 0.004, () {
+      canvas.scale(0.6);
       paintLogoEmblem(
         canvas,
         const Rect.fromLTWH(18, 6, 130, 130),
@@ -1307,7 +1374,7 @@ class _Truck {
       _Text.express.paint(canvas, const Offset(160, 22));
       _Text.wasteSolutions.paint(canvas, const Offset(164, 90));
       _Text.tagline.paint(canvas, const Offset(36, 146));
-    }, width: _Text.bedDecalWidth);
+    }, width: _Text.bedDecalWidth * 0.6 / 0.74);
     canvas.restore();
 
     // Near top rail, then the headboard front and the canopy over the cab.
@@ -1319,7 +1386,7 @@ class _Truck {
         _bed(r, tp, hz),
       ],
       _rotN(0, 1, 0),
-      (n) => _flat(const Color(0xFFC8F59A), n),
+      (n) => _flat(const Color(0xFF8E959F), n),
     );
     _face(
       [
@@ -1329,7 +1396,7 @@ class _Truck {
         _bed(f, _headTop, -hz),
       ],
       _rotN(1, 0, 0),
-      (n) => _flat(BrandColors.leaf, n),
+      (n) => _flat(const Color(0xFF3E444C), n),
     );
     _prism(
       const [
@@ -1341,7 +1408,7 @@ class _Truck {
       -hz,
       hz,
       _bed,
-      (n, path, rect) => _metal(const Color(0xFF8FD452), n, rect, sheen: 0.35),
+      (n, path, rect) => _metal(const Color(0xFF5E656F), n, rect, sheen: 0.35),
       turn: (n) => _rotN(n.x, n.y, n.z),
     );
   }
@@ -1363,13 +1430,13 @@ class _Truck {
     final n = inside ? innerN : _rotN(-math.cos(g), math.sin(g), 0);
     canvas.drawPath(
       cam.polygon(pts),
-      _flat(inside ? const Color(0xFF3A4350) : BrandColors.leaf, n),
+      _flat(inside ? const Color(0xFF30353C) : const Color(0xFF4A5058), n),
     );
     canvas.drawLine(
       cam.project(_bed(r, tp, hz)),
       cam.project(_bed(bx, by, hz)),
       Paint()
-        ..color = const Color(0xFF7CC444)
+        ..color = const Color(0xFF8D949E)
         ..strokeWidth = 0.08 * cam.scale,
     );
   }
@@ -1419,7 +1486,7 @@ class _Truck {
     const z0 = -_bedHalf + 0.12, z1 = _bedHalf - 0.12;
     // The mirrored (far-side) view reflects z; reflect the random layout
     // too so the load looks the same from both sides of the turn.
-    final flip = cam.mirror;
+    final flip = cam.reflects;
     int side(int j) => flip ? nz - j : j;
     V3 pt(int i, int j) {
       final w = j / nz * 2 - 1;
@@ -2072,21 +2139,48 @@ class _Truck {
     const h = TruckSceneLayout.roadHalf;
 
     // Dirt yard: warm compacted soil fading into the page at the sides.
-    final yard = cam.polygon([
-      V3(-h, 0.002, -16),
-      V3(h, 0.002, -16),
-      V3(h, 0.002, 8),
-      V3(-h, 0.002, 8),
-    ]);
+    // In perspective its near edge would run at a slant across the stage,
+    // so the soil carries on down to the bottom of the stage, where it
+    // fades out along a level line.
+    final sz = layout.size;
+    final nearL = cam.project(const V3(-h, 0.002, 8));
+    final nearR = cam.project(const V3(h, 0.002, 8));
+    final yard = Path.combine(
+      PathOperation.union,
+      cam.polygon([
+        V3(-h, 0.002, -16),
+        V3(h, 0.002, -16),
+        V3(h, 0.002, 8),
+        V3(-h, 0.002, 8),
+      ]),
+      Path()..addRect(
+        Rect.fromLTRB(
+          -sz.width,
+          math.min(math.min(nearL.dy, nearR.dy), sz.height),
+          sz.width * 2,
+          sz.height + 2,
+        ),
+      ),
+    );
+    final bottom = Offset.zero & sz;
+    canvas.saveLayer(bottom, Paint());
     canvas.drawPath(
       yard,
       Paint()
-        ..shader = TruckScenePainter._fade(
-          layout.size,
-          const Color(0xFF9C8E76),
-          0.96,
+        ..shader = TruckScenePainter._fade(sz, const Color(0xFF9C8E76), 0.96),
+    );
+    final edge = math.min(90.0, sz.height * 0.12);
+    canvas.drawRect(
+      Rect.fromLTRB(0, sz.height - edge, sz.width, sz.height + 2),
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..shader = ui.Gradient.linear(
+          Offset(0, sz.height - edge),
+          Offset(0, sz.height),
+          [Colors.white, Colors.white.withValues(alpha: 0)],
         ),
     );
+    canvas.restore();
     // Darker, damp ground towards the landfill.
     canvas.drawPath(
       cam.polygon([
@@ -2816,135 +2910,195 @@ class _Truck {
   // ── Cab ───────────────────────────────────────────────────────────────────
 
   void _cabBody() {
-    final near = _prism(_cab, -1.2, 1.2, _b, (n, path, r) {
-      final windshield = n.x > 0.8 && n.y > 0.35;
-      if (windshield) return _glass(r);
+    // Dark metallic grey cab.
+    final near = _prism(_cab, -1.22, 1.22, _b, (n, path, r) {
+      final windscreen = n.x > 0.9 && n.y > 0.05;
+      if (windscreen) return _glass(r);
       if (n.z > 0.5) {
         return Paint()
           ..shader = ui.Gradient.linear(
             r.topCenter,
             r.bottomCenter,
             const [
-              Color(0xFF4D8DFF),
-              BrandColors.electric,
-              BrandColors.royal,
-              Color(0xFF002B8A),
+              Color(0xFF8A919B),
+              Color(0xFF636A74),
+              Color(0xFF474D56),
+              Color(0xFF2C3137),
             ],
-            const [0, 0.25, 0.7, 1],
+            const [0, 0.3, 0.72, 1],
           );
       }
-      return _metal(BrandColors.electric, n, r, sheen: 0.35);
+      return _metal(const Color(0xFF5F6670), n, r, sheen: 0.4);
     });
 
     canvas.save();
     canvas.clipPath(near);
-    // Front wheel arch.
+    const zs = 1.222;
+    V3 sd(double x, double y) => _b(x, y, zs);
+    // Front wheel arch with black plastic flare.
     final fx = _wheels.last;
+    canvas.drawPath(
+      cam.polygon([
+        for (var k = 0; k <= 16; k++)
+          _b(
+            fx + math.cos(k / 16 * math.pi) * _r * 1.3,
+            _r + math.sin(k / 16 * math.pi) * _r * 1.3,
+            zs,
+          ),
+      ]),
+      Paint()..color = const Color(0xFF16191E),
+    );
     canvas.drawPath(
       cam.polygon([
         for (var k = 0; k <= 16; k++)
           _b(
             fx + math.cos(k / 16 * math.pi) * _r * 1.22,
             _r + math.sin(k / 16 * math.pi) * _r * 1.22,
-            1.201,
+            zs + 0.001,
           ),
       ]),
-      Paint()..color = const Color(0xFF0B0F17),
+      Paint()..color = const Color(0xFF0A0C10),
     );
-    // Side window with reflection.
+    // Black lower sill.
+    canvas.drawPath(
+      cam.polygon([sd(2.1, 0.76), sd(4.5, 0.76), sd(4.5, 0.98), sd(2.1, 0.98)]),
+      Paint()..color = const Color(0xFF1E2227),
+    );
+    // Door window (front edge follows the A-pillar) with a reflection.
     final win = cam.polygon([
-      _b(2.3, 2.1, 1.202),
-      _b(3.85, 2.1, 1.202),
-      _b(3.5, 2.88, 1.202),
-      _b(2.3, 2.88, 1.202),
+      sd(3.1, 2.12),
+      sd(4.22, 2.12),
+      sd(4.1, 3.06),
+      sd(3.1, 3.06),
     ]);
     canvas.drawPath(win, _glass(win.getBounds()));
     canvas.save();
     canvas.clipPath(win);
     canvas.drawPath(
-      cam.polygon([
-        _b(2.9, 2.95, 1.203),
-        _b(3.15, 2.95, 1.203),
-        _b(2.75, 2.0, 1.203),
-        _b(2.5, 2.0, 1.203),
-      ]),
-      Paint()..color = Colors.white.withValues(alpha: 0.28),
+      cam.polygon([sd(3.55, 3.1), sd(3.8, 3.1), sd(3.45, 2.05), sd(3.2, 2.05)]),
+      Paint()..color = Colors.white.withValues(alpha: 0.22),
     );
     canvas.restore();
-    // Door seam + handle.
+    // Rear quarter window.
+    final rear = cam.polygon([
+      sd(2.45, 2.32),
+      sd(2.82, 2.32),
+      sd(2.82, 2.98),
+      sd(2.45, 2.98),
+    ]);
+    canvas.drawPath(rear, _glass(rear.getBounds()));
+    // Air intake behind the door.
+    canvas.drawPath(
+      cam.polygon([
+        sd(2.3, 1.38),
+        sd(2.88, 1.38),
+        sd(2.88, 2.06),
+        sd(2.3, 2.06),
+      ]),
+      Paint()..color = const Color(0xFF1A1D22),
+    );
+    final slat = Paint()
+      ..color = const Color(0xFF545B64)
+      ..strokeWidth = 1.1;
+    for (var y = 1.46; y < 2.02; y += 0.09) {
+      canvas.drawLine(cam.project(sd(2.34, y)), cam.project(sd(2.84, y)), slat);
+    }
+    // Door shut lines, handle and grab handle.
     final seam = Paint()
-      ..color = Colors.black.withValues(alpha: 0.35)
+      ..color = Colors.black.withValues(alpha: 0.45)
       ..strokeWidth = 1.2;
-    canvas.drawLine(
-      cam.project(_b(2.2, 1.0, 1.202)),
-      cam.project(_b(2.2, 2.95, 1.202)),
-      seam,
-    );
-    canvas.drawLine(
-      cam.project(_b(3.95, 1.0, 1.202)),
-      cam.project(_b(3.95, 2.05, 1.202)),
-      seam,
-    );
-    canvas.drawLine(
-      cam.project(_b(2.45, 1.85, 1.204)),
-      cam.project(_b(2.75, 1.85, 1.204)),
-      Paint()
-        ..color = const Color(0xFFDCE3EE)
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.round,
-    );
-    // Door lettering.
-    _withPlane(_b, 2.4, 1.6, 1.204, () {
+    canvas
+      ..drawLine(cam.project(sd(3.0, 1.32)), cam.project(sd(3.0, 3.18)), seam)
+      ..drawLine(cam.project(sd(3.0, 1.32)), cam.project(sd(4.33, 1.32)), seam)
+      ..drawLine(cam.project(sd(3.0, 3.18)), cam.project(sd(4.12, 3.18)), seam)
+      ..drawLine(
+        cam.project(sd(3.12, 1.95)),
+        cam.project(sd(3.36, 1.95)),
+        Paint()
+          ..color = const Color(0xFFC9D0D9)
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round,
+      )
+      ..drawLine(
+        cam.project(sd(2.95, 1.45)),
+        cam.project(sd(2.95, 2.0)),
+        Paint()
+          ..color = const Color(0xFF15181C)
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round,
+      );
+    // Fleet lettering on the door.
+    _withPlane(_b, 3.15, 1.72, zs + 0.002, () {
+      canvas.scale(0.85);
       _Text.door.paint(canvas, Offset.zero);
-    }, width: _Text.door.width);
+    }, width: _Text.door.width * 0.85);
     canvas.restore();
 
-    // Grille + headlights on the front face.
-    final grille = cam.polygon([
-      _b(4.345, 0.95, -0.6),
-      _b(4.345, 0.95, 0.6),
-      _b(4.37, 1.45, 0.6),
-      _b(4.37, 1.45, -0.6),
-    ]);
-    canvas.drawPath(grille, Paint()..color = const Color(0xFF0A0E16));
-    final bar = Paint()
-      ..color = const Color(0xFFB8C2D2)
-      ..strokeWidth = 1.2;
-    for (var y = 1.02; y < 1.45; y += 0.1) {
-      final x = 4.345 + (y - 0.95) / 0.5 * 0.025 + 0.002;
+    // ── Front face ──
+    // Windscreen frame, centre wipers and the A-pillars.
+    final pillar = Paint()
+      ..color = const Color(0xFF2A2E34)
+      ..strokeWidth = 0.07 * cam.scale
+      ..strokeCap = StrokeCap.round;
+    for (final z in const [-1.16, 1.16]) {
       canvas.drawLine(
-        cam.project(_b(x, y, -0.58)),
-        cam.project(_b(x, y, 0.58)),
+        cam.project(_front(1.98, z)),
+        cam.project(_front(3.16, z)),
+        pillar,
+      );
+    }
+    final wiper = Paint()
+      ..color = const Color(0xFF15181C)
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    for (final z in const [-0.7, 0.25]) {
+      canvas.drawLine(
+        cam.project(_front(2.02, z)),
+        cam.project(_front(2.35, z + 0.6)),
+        wiper,
+      );
+    }
+    // Black trapezoid grille with chrome bars.
+    final grille = cam.polygon([
+      _front(1.22, -0.68),
+      _front(1.22, 0.68),
+      _front(1.9, 0.8),
+      _front(1.9, -0.8),
+    ]);
+    canvas.drawPath(grille, Paint()..color = const Color(0xFF0C0E12));
+    final bar = Paint()
+      ..color = const Color(0xFFD5DBE3)
+      ..strokeWidth = 1.5;
+    for (final y in const [1.36, 1.52, 1.76]) {
+      final w = 0.68 + (y - 1.22) / 0.68 * 0.12 - 0.04;
+      canvas.drawLine(
+        cam.project(_front(y, -w, 0.006)),
+        cam.project(_front(y, w, 0.006)),
         bar,
       );
     }
-    final glow =
-        (0.75 + 0.25 * drive.speed + 0.06 * math.sin(drive.time * 4)) *
-        (1 + 1.2 * drive.pingFlash);
-    for (final z in const [-0.88, 0.88]) {
-      final c = cam.project(_b(4.37, 1.3, z));
-      final r = 0.16 * cam.scale * cam.perspective(_b(4.37, 1.3, z));
-      TruckScenePainter.glow(
-        canvas,
-        c,
-        r * 3.2,
-        r * 1.4,
-        const Color(0xFFFFF3C4)
-            .withValues(alpha: (0.45 * glow).clamp(0.0, 1.0)),
-        blendMode: BlendMode.plus,
+    // Round chrome badge in the middle of the grille.
+    final badge = cam.project(_front(1.64, 0, 0.008));
+    final br = 0.11 * cam.scale * cam.perspective(_front(1.64, 0));
+    final face = cam.depth(const V3(1, 0, 0)).clamp(0.15, 1.0);
+    canvas
+      ..drawOval(
+        Rect.fromCenter(center: badge, width: br * 2 * face, height: br * 2),
+        Paint()
+          ..shader = ui.Gradient.linear(
+            badge.translate(0, -br),
+            badge.translate(0, br),
+            const [Color(0xFFF4F6F9), Color(0xFF8B95A3)],
+          ),
+      )
+      ..drawOval(
+        Rect.fromCenter(
+          center: badge,
+          width: br * 1.3 * face,
+          height: br * 1.3,
+        ),
+        Paint()..color = const Color(0xFF2B3038),
       );
-      canvas.drawOval(
-        Rect.fromCenter(center: c, width: r * 1.2, height: r * 1.7),
-        Paint()..color = Colors.white,
-      );
-    }
-    // Amber marker light.
-    final amber = cam.project(_b(4.33, 0.9, 1.15));
-    canvas.drawCircle(
-      amber,
-      0.06 * cam.scale,
-      Paint()..color = const Color(0xFFFFB020),
-    );
   }
 
   Paint _glass(Rect r) => Paint()
@@ -2960,111 +3114,227 @@ class _Truck {
       const [0, 0.32, 0.7, 1],
     );
 
-  // ── Extras: roof beacon, mirror, exhaust, fuel tank ──────────────────────
+  // ── Extras: sun visor, mirrors, chassis fittings, bumper ─────────────────
 
   void _extras() {
-    // Roof LED dispatch beacon.
-    final on = math.max(
-      drive.pingFlash,
-      drive.isMoving
-          ? (math.sin(drive.time * 10) > 0 ? 1.0 : 0.35)
-          : 0.5 + 0.2 * math.sin(drive.time * 2.5),
-    );
+    // Sun visor over the windscreen with amber roof marker lights.
     _prism(
-      [
-        const Offset(2.55, 3.05),
-        const Offset(3.35, 3.05),
-        const Offset(3.3, 3.2),
-        const Offset(2.6, 3.2),
+      const [
+        Offset(4.0, 3.36),
+        Offset(4.5, 3.29),
+        Offset(4.5, 3.36),
+        Offset(4.02, 3.45),
       ],
-      -0.75,
-      0.75,
+      -1.16,
+      1.16,
       _b,
-      (n, path, r) => Paint()
-        ..color = Color.lerp(
-          const Color(0xFF1F3B12),
-          BrandColors.lime,
-          on.clamp(0.0, 1.0),
-        )!,
+      (n, path, r) => _metal(const Color(0xFF3A3F46), n, r, sheen: 0.3),
     );
-    final bc = cam.project(_b(2.95, 3.2, 0));
-    TruckScenePainter.glow(
-      canvas,
-      bc,
-      0.7 * cam.scale,
-      0.4 * cam.scale,
-      BrandColors.lime.withValues(alpha: 0.28 * on),
-      blendMode: BlendMode.plus,
-    );
-
+    for (var k = 0; k < 5; k++) {
+      final z = -0.7 + 0.35 * k;
+      final c = cam.project(_b(4.505, 3.33, z));
+      canvas.drawCircle(
+        c,
+        0.035 * cam.scale,
+        Paint()..color = const Color(0xFFFFB347),
+      );
+    }
     _sideMirror();
-    _fuelTank();
+    _chassisKit();
   }
 
-  /// Chrome exhaust stack at side [z].
-  void _exhaust(double z) {
-    final ex0 = cam.project(_b(1.96, 1.0, z));
-    final ex1 = cam.project(_b(1.96, 3.26, z));
-    final w = 0.11 * cam.scale;
-    canvas.drawLine(
-      ex0,
-      ex1,
-      Paint()
-        ..strokeWidth = w
-        ..strokeCap = StrokeCap.round
-        ..shader = ui.Gradient.linear(
-          ex0.translate(-w, 0),
-          ex0.translate(w, 0),
-          const [Color(0xFF7D8796), Colors.white, Color(0xFF5B6475)],
-          const [0, 0.45, 1],
-          TileMode.mirror,
-        ),
-    );
-  }
-
+  /// Main and wide-angle mirrors on their arms at side [far] or near.
   void _sideMirror({bool far = false}) {
-    _prism(
-      [
-        const Offset(3.92, 2.0),
-        const Offset(4.02, 2.0),
-        const Offset(4.02, 2.6),
-        const Offset(3.92, 2.6),
-      ],
-      far ? -1.48 : 1.2,
-      far ? -1.2 : 1.48,
-      _b,
-      (n, path, r) => _flat(const Color(0xFF1B2232), n),
-    );
+    final s = far ? -1.0 : 1.0;
+    final arm = Paint()
+      ..color = const Color(0xFF1B1E23)
+      ..strokeWidth = 0.05 * cam.scale
+      ..strokeCap = StrokeCap.round;
+    canvas
+      ..drawLine(
+        cam.project(_b(4.3, 2.95, 1.2 * s)),
+        cam.project(_b(4.56, 2.9, 1.42 * s)),
+        arm,
+      )
+      ..drawLine(
+        cam.project(_b(4.36, 2.1, 1.2 * s)),
+        cam.project(_b(4.56, 2.02, 1.42 * s)),
+        arm,
+      );
+    for (final (y0, y1) in const [(2.05, 2.9), (1.7, 1.98)]) {
+      _prism(
+        [Offset(4.5, y0), Offset(4.62, y0), Offset(4.62, y1), Offset(4.5, y1)],
+        far ? -1.52 : 1.36,
+        far ? -1.36 : 1.52,
+        _b,
+        (n, path, r) => _flat(const Color(0xFF1E2228), n),
+      );
+    }
   }
 
-  void _fuelTank({bool far = false}) {
+  /// Side under-run guard (red / white striped rails), battery box and
+  /// aluminium fuel tank between the axles on side [far] or near.
+  void _chassisKit({bool far = false}) {
+    // Battery box.
     _prism(
-      [
-        const Offset(1.9, 0.5),
-        const Offset(2.55, 0.5),
-        const Offset(2.55, 0.92),
-        const Offset(1.9, 0.92),
+      const [
+        Offset(-0.35, 0.56),
+        Offset(0.45, 0.56),
+        Offset(0.45, 1.02),
+        Offset(-0.35, 1.02),
       ],
-      far ? -1.28 : 0.95,
-      far ? -0.95 : 1.28,
+      far ? -1.22 : 0.92,
+      far ? -0.92 : 1.22,
       _c,
-      (n, path, r) => _metal(const Color(0xFFC9D1DD), n, r, sheen: 0.5),
+      (n, path, r) => _flat(const Color(0xFF1C2026), n),
     );
+    // Fuel tank with straps.
+    _prism(
+      const [
+        Offset(0.65, 0.54),
+        Offset(1.95, 0.54),
+        Offset(1.95, 1.06),
+        Offset(0.65, 1.06),
+      ],
+      far ? -1.26 : 0.92,
+      far ? -0.92 : 1.26,
+      _c,
+      (n, path, r) => _metal(const Color(0xFFC3CAD4), n, r, sheen: 0.55),
+    );
+    if (!far) {
+      final strap = Paint()
+        ..color = const Color(0xFF2A2E34)
+        ..strokeWidth = 0.05 * cam.scale;
+      for (final x in const [0.95, 1.65]) {
+        canvas.drawLine(
+          cam.project(_c(x, 0.54, 1.262)),
+          cam.project(_c(x, 1.06, 1.262)),
+          strap,
+        );
+      }
+    }
+    // Two guard rails.
+    for (final (y0, y1) in const [(0.4, 0.5), (0.62, 0.72)]) {
+      final rail = _prism(
+        [
+          Offset(-1.12, y0),
+          Offset(2.5, y0),
+          Offset(2.5, y1),
+          Offset(-1.12, y1),
+        ],
+        far ? -1.34 : 1.28,
+        far ? -1.28 : 1.34,
+        _c,
+        (n, path, r) => _flat(const Color(0xFFF1F1F1), n),
+      );
+      if (far) continue;
+      canvas.save();
+      canvas.clipPath(rail);
+      final red = Path();
+      for (var x = -1.12; x < 2.5; x += 0.4) {
+        red.addPolygon([
+          cam.project(_c(x, y0, 1.342)),
+          cam.project(_c(x + 0.2, y0, 1.342)),
+          cam.project(_c(x + 0.28, y1, 1.342)),
+          cam.project(_c(x + 0.08, y1, 1.342)),
+        ], true);
+      }
+      canvas.drawPath(red, Paint()..color = const Color(0xFFD7262E));
+      canvas.restore();
+    }
   }
 
   void _bumper() {
+    // Heavy steel bumper with the headlamp units in its corners.
     _prism(
-      [
-        const Offset(4.28, 0.5),
-        const Offset(4.5, 0.5),
-        const Offset(4.5, 0.86),
-        const Offset(4.28, 0.86),
+      const [
+        Offset(4.34, 0.42),
+        Offset(4.58, 0.42),
+        Offset(4.58, 1.2),
+        Offset(4.4, 1.2),
       ],
-      -1.25,
-      1.25,
+      -1.24,
+      1.24,
       _c,
-      (n, path, r) => _metal(const Color(0xFF9AA4B3), n, r, sheen: 0.45),
+      (n, path, r) => _metal(const Color(0xFF4B5159), n, r, sheen: 0.35),
     );
+    const fx = 4.583;
+    V3 bf(double y, double z) => _c(fx, y, z);
+    // Lower step / skid plate.
+    canvas.drawPath(
+      cam.polygon([
+        bf(0.42, -1.2),
+        bf(0.42, 1.2),
+        bf(0.56, 1.2),
+        bf(0.56, -1.2),
+      ]),
+      Paint()..color = const Color(0xFF23272D),
+    );
+    // Plate.
+    canvas.drawPath(
+      cam.polygon([bf(0.6, -0.3), bf(0.6, 0.3), bf(0.78, 0.3), bf(0.78, -0.3)]),
+      Paint()..color = const Color(0xFFEDEFF2),
+    );
+    final glow =
+        (0.75 + 0.25 * drive.speed + 0.06 * math.sin(drive.time * 4)) *
+        (1 + 1.2 * drive.pingFlash);
+    for (final s in const [-1.0, 1.0]) {
+      // Headlamp housing.
+      final housing = cam.polygon([
+        bf(0.86, s * 0.68),
+        bf(0.86, s * 1.14),
+        bf(1.14, s * 1.14),
+        bf(1.14, s * 0.68),
+      ]);
+      final hb = housing.getBounds();
+      canvas.drawPath(housing, Paint()..color = const Color(0xFF15181D));
+      canvas.drawPath(
+        cam.polygon([
+          bf(0.9, s * 0.72),
+          bf(0.9, s * 1.1),
+          bf(1.1, s * 1.1),
+          bf(1.1, s * 0.72),
+        ]),
+        Paint()
+          ..shader = ui.Gradient.linear(
+            hb.topLeft,
+            hb.bottomRight,
+            const [Color(0xFFF7FAFF), Color(0xFFB9C7D8), Color(0xFF6F7E91)],
+            const [0, 0.5, 1],
+          ),
+      );
+      // LED daytime strip.
+      canvas.drawLine(
+        cam.project(bf(1.12, s * 0.7)),
+        cam.project(bf(1.12, s * 1.12)),
+        Paint()
+          ..color = Colors.white
+          ..strokeWidth = 1.6,
+      );
+      final c = cam.project(bf(1.0, s * 0.92));
+      final r = 0.16 * cam.scale * cam.perspective(bf(1.0, s * 0.92));
+      TruckScenePainter.glow(
+        canvas,
+        c,
+        r * 2.6,
+        r * 1.3,
+        const Color(0xFFFFF3C4).withValues(alpha: (0.4 * glow).clamp(0.0, 1.0)),
+        blendMode: BlendMode.plus,
+      );
+      // Fog lamp.
+      final fog = cam.project(bf(0.66, s * 0.95));
+      canvas.drawCircle(
+        fog,
+        0.06 * cam.scale,
+        Paint()..color = const Color(0xFFDDE4EE),
+      );
+      // Amber side marker.
+      canvas.drawCircle(
+        cam.project(_c(4.5, 1.1, s * 1.245)),
+        0.045 * cam.scale,
+        Paint()..color = const Color(0xFFFFB020),
+      );
+    }
   }
 
   // ── Wheels ────────────────────────────────────────────────────────────────
@@ -3212,7 +3482,7 @@ class _Truck {
         ..shader = ui.Gradient.linear(
           rb.topLeft,
           rb.bottomRight,
-          const [Color(0xFFF2F5FA), Color(0xFFA6B0BF), Color(0xFF6B7585)],
+          const [Color(0xFFEEF1F4), Color(0xFFBFC6CF), Color(0xFF7E8894)],
           const [0, 0.5, 1],
         ),
     );
@@ -3222,21 +3492,21 @@ class _Truck {
     );
     // Spoke windows + lug nuts rotate with the wheel.
     final slots = Path(), nuts = Path();
-    for (var k = 0; k < 6; k++) {
-      final a = angle + k / 6 * math.pi * 2;
+    for (var k = 0; k < 10; k++) {
+      final a = angle + k / 10 * math.pi * 2;
       final d = V3(math.cos(a), math.sin(a), 0);
       slots.addOval(
         Rect.fromCenter(
-          center: cam.project(hub + d * (_r * 0.34)),
-          width: 0.14 * cam.scale * facing,
-          height: 0.14 * cam.scale,
+          center: cam.project(hub + d * (_r * 0.36)),
+          width: 0.075 * cam.scale * facing,
+          height: 0.075 * cam.scale,
         ),
       );
       nuts.addOval(
         Rect.fromCenter(
-          center: cam.project(hub + d * (_r * 0.2)),
-          width: 0.07 * cam.scale * facing,
-          height: 0.07 * cam.scale,
+          center: cam.project(hub + d * (_r * 0.24)),
+          width: 0.05 * cam.scale * facing,
+          height: 0.05 * cam.scale,
         ),
       );
     }
@@ -3252,10 +3522,10 @@ class _Truck {
     canvas.drawOval(
       Rect.fromCenter(
         center: cam.project(hub),
-        width: 0.12 * cam.scale * facing,
-        height: 0.12 * cam.scale,
+        width: 0.2 * cam.scale * facing,
+        height: 0.2 * cam.scale,
       ),
-      Paint()..color = BrandColors.lime.withValues(alpha: detail),
+      Paint()..color = const Color(0xFF5A626D).withValues(alpha: detail),
     );
   }
 }
@@ -3273,7 +3543,7 @@ abstract final class _Text {
       fontSize: 62,
       fontWeight: FontWeight.w900,
       letterSpacing: -2,
-      color: Color(0xFF0B2A0C),
+      color: BrandColors.lime,
     ),
   );
   static final wasteSolutions = _tp(
@@ -3282,7 +3552,7 @@ abstract final class _Text {
       fontSize: 22,
       fontWeight: FontWeight.w800,
       letterSpacing: 2,
-      color: BrandColors.royal,
+      color: Colors.white,
     ),
   );
   static final tagline = _tp(

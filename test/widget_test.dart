@@ -2,6 +2,8 @@ import 'package:e_haul_system/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/intro.dart';
+
 void main() {
   testWidgets('opening transition reveals the landing page', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
@@ -10,7 +12,7 @@ void main() {
 
     await tester.pumpWidget(const EHaulApp());
     expect(find.text('"WE TRANSPORT SOLUTIONS"'), findsNothing); // no preloader
-    await tester.pump(const Duration(milliseconds: 1400));
+    await finishIntro(tester);
     await tester.pump(const Duration(milliseconds: 1700));
     expect(find.text('WE TRANSPORT'), findsWidgets);
     expect(find.text('BOOK HAUL'), findsWidgets);
@@ -31,8 +33,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(const EHaulApp());
-    await tester.pump(const Duration(milliseconds: 2700));
-    await tester.pump(const Duration(milliseconds: 1200));
+    await finishIntro(tester);
     await tester.pump(const Duration(milliseconds: 1700));
     final scrollable = find.byType(Scrollable).first;
     for (var i = 0; i < 30; i++) {
